@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static rife.bld.TestClasspathJars.*;
 import static rife.bld.dependencies.Scope.compile;
 import static rife.bld.dependencies.Scope.runtime;
+import static rife.bld.dependencies.VersionResolution.PROPERTY_OVERRIDE_PREFIX;
 
 /**
  * The compile and the runtime scope divide one resolution over two lib
@@ -61,6 +62,44 @@ public class TestScopeVersionMediation {
 
             assertOneVersionPerArtifact(project, "the two scopes");
             assertNothingStranded(project, "the two scopes");
+        } finally {
+            server.stop(0);
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    /**
+     * A version that the merge of two root walks raises leaves what the
+     * lower version pulled in behind, which a version override on that
+     * artifact prunes, since an override applies before the POM of the
+     * losing version is ever read. A BOM that manages the artifact prunes
+     * it the same way. Declaring the artifact in the build file doesn't: a
+     * declared version pins a root and never a transitive.
+     */
+    @Test
+    void testAnOverridePrunesWhatALowerVersionPulledIn() throws Exception {
+        var server = createArtifactServer(java.util.Map.of(
+            "tool:1.0.0", pom("tool", "1.0.0", scopedDependency("shared", "2.0.0", "runtime")),
+            "plugin:1.0.0", pom("plugin", "1.0.0", scopedDependency("shared", "1.0.0", "runtime")),
+            "shared:1.0.0", pom("shared", "1.0.0", dependency("extra", "1.0.0")),
+            "shared:2.0.0", pom("shared", "2.0.0", ""),
+            "extra:1.0.0", pom("extra", "1.0.0", "")));
+        server.start();
+        var tmp = Files.createTempDirectory("mediation").toFile();
+        try {
+            var project = new JarsProject(tmp, serverRepository(server));
+            project.properties().put(PROPERTY_OVERRIDE_PREFIX, "com.example:shared:2.0.0");
+            project.dependencies().scope(compile)
+                .include(new Dependency("com.example", "tool", new VersionNumber(1, 0, 0)));
+            project.dependencies().scope(runtime)
+                .include(new Dependency("com.example", "plugin", new VersionNumber(1, 0, 0)));
+
+            new DownloadOperation().fromProject(project).execute();
+
+            assertEquals(List.of("plugin-1.0.0.jar", "shared-2.0.0.jar", "tool-1.0.0.jar"),
+                transferredJars(project).stream().map(File::getName).sorted().toList());
+            assertOneVersionPerArtifact(project, "the pinned graph");
+            assertNothingStranded(project, "the pinned graph");
         } finally {
             server.stop(0);
             FileUtils.deleteDirectory(tmp);
