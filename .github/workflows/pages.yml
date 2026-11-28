@@ -11,8 +11,6 @@ on:
 # Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # Allow one concurrent deployment
 concurrency:
@@ -20,12 +18,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Single deploy job since we're just deploying
-  deploy:
+  # The build and the deployment are separate jobs on purpose: deploying
+  # from the same job looks up the artifact within a second of uploading it,
+  # and that metadata isn't there yet, which fails the deployment
+  build:
     if: github.repository == 'rife2/bld'
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
 
     runs-on: ubuntu-latest
 
@@ -62,6 +59,21 @@ jobs:
           # Upload generated Javadocs repository
           path: 'build/javadoc/'
 
+  deploy:
+    if: github.repository == 'rife2/bld'
+    needs: build
+
+    permissions:
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    runs-on: ubuntu-latest
+
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
