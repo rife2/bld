@@ -5,7 +5,6 @@
 package rife.bld;
 
 import rife.bld.dependencies.Dependency;
-import rife.bld.dependencies.DependencyResolver;
 import rife.bld.dependencies.DependencySet;
 import rife.bld.dependencies.ParallelDependencyResolver;
 import rife.bld.dependencies.Repository;
@@ -39,8 +38,11 @@ import java.util.Objects;
  * @since 3.0.0
  */
 class ExtensionClasspath {
+    private static final Dependency BLD_DEPENDENCY = new Dependency("com.uwyn.rife2", "bld");
+
     private final File libBldDirectory_;
     private final ArtifactRetriever retriever_;
+    private final HierarchicalProperties properties_;
     private final VersionResolution resolution_;
     private final List<Repository> repositories_ = new ArrayList<>();
     private final DependencySet extensions_ = new DependencySet();
@@ -72,6 +74,7 @@ class ExtensionClasspath {
 
         var properties = new HierarchicalProperties().parent(BuildExecutor.setupProperties(workDirectory));
         properties.putAll(wrapper.wrapperProperties());
+        properties_ = properties;
 
         resolution_ = new VersionResolution(properties);
         Repository.resolveMavenLocal(properties);
@@ -96,21 +99,34 @@ class ExtensionClasspath {
                 .toList());
     }
 
+    private ClasspathJars.Target target() {
+        // the wrapper transfers the modules into the same directory as the
+        // other extension artifacts, there is no separate one
+        return ClasspathJars.scopeTarget(libBldDirectory_, null);
+    }
+
     boolean hasSameDeclarationsAs(ExtensionClasspath other) {
         return declarations_.equals(other.declarations_);
     }
 
-    List<File> classpathJars(Dependency dependency, String coordinate) {
-        // the fingerprint is derived through the same call as
-        // WrapperExtensionResolver, a different hash would make the
-        // wrapper consider its own extension cache stale on every build
-        // and download all the extension artifacts over and over
+    List<File> classpathJars(Dependency dependency, boolean offline) {
+        var coordinate = ClasspathJars.coordinate(dependency);
+        // the classpath hash is stored under a property of its own, so
+        // writing it never makes the extension transfers of the wrapper
+        // look done, it fingerprints the same declarations so that a
+        // changed wrapper properties file invalidates it too
         var cache = new BldCache(libBldDirectory_, resolution_);
-        cache.cacheExtensionsHash(repositories_, extensions_);
-        if (cache.isExtensionsHashValid()) {
+        cache.cacheExtensionClasspathHash(repositories_, extensions_);
+        if (cache.isExtensionClasspathHashValid()) {
             var cached = cache.getCachedExtensionClasspath(coordinate);
-            if (cached != null) {
-                return BaseProject.resolveCachedFiles(libBldDirectory_, null, cached);
+            if (cached != null && !cached.isEmpty()) {
+                // an entry that this configuration can't place is one to
+                // resolve again, offline that resolution reaches for
+                // repositories that aren't there and the stored names are
+                // all there is
+                if (offline || ClasspathJars.placesEveryEntry(List.of(target()), cached)) {
+                    return ClasspathJars.resolveCachedFiles(List.of(target()), cached);
+                }
             }
         }
 
@@ -126,15 +142,32 @@ class ExtensionClasspath {
             throw new IllegalArgumentException("Dependency '" + coordinate + "' isn't part of the extensions of this project.");
         }
 
-        var resolver = new DependencyResolver(resolution_, retriever_, repositories_, resolved_dependency);
-        // the wrapper transfers the modules into the same directory as
-        // the other extension artifacts, there is no separate one
-        var jars = resolver.getAllDependencies(Scope.compile, Scope.runtime).stream()
-            .map(d -> BaseProject.transferredFile(d, resolution_, retriever_, repositories_, libBldDirectory_, null))
-            .toList();
+        // the extensions are resolved and transferred together, another
+        // extension can raise the version of a transitive dependency,
+        // resolving this tree on its own would return a version that
+        // isn't the file that was transferred
+        // the instance the resolution kept carries the exclusions of the
+        // extension edge that won it, which are not the ones of the tree of
+        // this dependency itself
+        var root = new Dependency(resolved_dependency.groupId(), resolved_dependency.artifactId(),
+            resolved_dependency.version(), resolved_dependency.classifier(), resolved_dependency.type());
+        var transferred = List.of(new ClasspathJars.Transferred(resolvedExtensions_, target()));
+        var transfer = new ClasspathJars.Transfer(properties_, resolution_, retriever_, repositories_);
+        // the wrapper leaves bld itself out of the transfers, it already
+        // runs the build
+        var jars = ClasspathJars.jars(root, transferred, transfer, List.of(BLD_DEPENDENCY));
 
-        cache.cacheExtensionClasspath(coordinate, BaseProject.cacheableFiles(null, jars));
-        cache.writeCache();
-        return jars;
+        // an empty classpath isn't stored, a stored empty value can't be
+        // told apart from one that another tool truncated
+        if (!jars.isEmpty()) {
+            cache.cacheExtensionClasspath(coordinate, jars.stream().map(ClasspathJars.Jar::entry).toList());
+            try {
+                cache.writeCache();
+            } catch (RuntimeException e) {
+                // the classpath was resolved, a cache that can't be written
+                // only makes the next lookup resolve it again
+            }
+        }
+        return jars.stream().map(ClasspathJars.Jar::file).toList();
     }
 }

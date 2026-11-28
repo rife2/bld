@@ -554,7 +554,13 @@ public class BaseProject extends BuildExecutor {
     @BuildCommand(help = DownloadHelp.class)
     public void download()
     throws Exception {
-        downloadOperation().executeOnce(() -> downloadOperation().fromProject(this));
+        var transferred = false;
+        try {
+            downloadOperation().executeOnce(() -> downloadOperation().fromProject(this));
+            transferred = true;
+        } finally {
+            clearCachedDependencyClasspaths(transferred);
+        }
     }
 
     /**
@@ -577,7 +583,13 @@ public class BaseProject extends BuildExecutor {
     @BuildCommand(help = PurgeHelp.class)
     public void purge()
     throws Exception {
-        purgeOperation().executeOnce(() -> purgeOperation().fromProject(this));
+        var purged = false;
+        try {
+            purgeOperation().executeOnce(() -> purgeOperation().fromProject(this));
+            purged = true;
+        } finally {
+            clearCachedDependencyClasspaths(purged);
+        }
     }
 
     /**
@@ -1696,14 +1708,24 @@ public class BaseProject extends BuildExecutor {
      * Use this to build an isolated classpath for one dependency, for
      * instance to launch an external tool in its own process, without
      * including the other dependencies of the scope. The dependency is
-     * looked up by group and artifact in the scope's declarations and the
-     * declared version is used.
+     * looked up by group and artifact in the scope's declarations.
      * <p>
      * The declarations are those of this project instance, not the files
      * in the lib directory: a project that is merely pointed at an
      * existing project directory doesn't have any. This is different from
      * {@link #extensionClasspathJars(String, String)} which reads the
      * extension declarations from the wrapper properties on disk.
+     * <p>
+     * The files are the artifacts of the download of the scope, at the
+     * versions that resolving the whole scope picked, which can be higher
+     * than the version this dependency declares. The compile and runtime
+     * scopes share one resolution over their two lib directories, so a
+     * lookup in either of them returns files from both.
+     * <p>
+     * They are named by that resolution and aren't looked for on disk, so
+     * a file doesn't have to be there: all of them are missing until the
+     * dependencies of the scope are downloaded, and one stays missing when
+     * no repository has a jar for its artifact.
      *
      * @param scope      the scope the dependency is declared in
      * @param groupId    the group of the dependency
@@ -1711,7 +1733,8 @@ public class BaseProject extends BuildExecutor {
      * @return the jar files of the dependency and its transitive
      * dependencies
      * @throws IllegalArgumentException when the dependency isn't declared
-     *                                  in the scope
+     *                                  in the scope, or when the scope has
+     *                                  no lib directory
      * @since 3.0.0
      */
     public List<File> dependencyClasspathJars(Scope scope, String groupId, String artifactId) {
@@ -1725,19 +1748,32 @@ public class BaseProject extends BuildExecutor {
      * This variant carries the full dependency identity, use it when the
      * dependency is declared with a classifier or type, for instance
      * {@code dependencyClasspathJars(test, dependency("org.jacoco:org.jacoco.agent:0.8.15:runtime"))}.
-     * The version can be different from the dependency passed in, the
-     * declared version of the scope is the one that is used.
+     * The version can be different from the dependency passed in.
      *
      * @param scope      the scope the dependency is declared in
      * @param dependency the dependency to look for
      * @return the jar files of the dependency and its transitive
      * dependencies
      * @throws IllegalArgumentException when the dependency isn't declared
-     *                                  in the scope
+     *                                  in the scope, or when the scope has
+     *                                  no lib directory
      * @since 3.0.0
      */
     public List<File> dependencyClasspathJars(Scope scope, Dependency dependency) {
-        var coordinate = classpathCoordinate(dependency);
+        var coordinate = ClasspathJars.coordinate(dependency);
+
+        // the transfer of a scope with nowhere to write into fails too, a
+        // file of it could never be on disk, and the compile and runtime
+        // lookups reach into both of their directories
+        for (var classpath_scope : classpathScopes(scope)) {
+            var classpath_target = classpathTarget(classpath_scope);
+            // a scope that has only a modules directory transfers its
+            // modules into it, and a module pulls in modules
+            if (classpath_target.directory() == null && classpath_target.modulesDirectory() == null) {
+                throw new IllegalArgumentException("The " + classpath_scope + " scope of this project has no lib directory, " +
+                                                   "its dependencies are never transferred.");
+            }
+        }
 
         var declared = dependencies().scope(scope).get(dependency);
         if (declared == null) {
@@ -1745,105 +1781,89 @@ public class BaseProject extends BuildExecutor {
                                                "The lookup uses the dependencies that are declared on this project instance, not the files in its lib directory.");
         }
 
-        var dir = scopeLibDirectory(scope);
+        // the classpath cache has a hash of its own, writing it never makes
+        // the automatic download and purge look done
         var cache = new BldCache(libBldDirectory(), new VersionResolution(properties()));
-        cache.cacheDependenciesHash(repositories(), dependencies());
-        if (cache.isDependenciesHashValid()) {
+        cache.cacheDependencyClasspathHash(repositories(), dependencies());
+        if (cache.isDependencyClasspathHashValid()) {
             var cached = cache.getCachedDependencyClasspath(scope, coordinate);
-            if (cached != null) {
-                return resolveCachedFiles(dir, scopeLibModulesDirectory(scope), cached);
+            if (cached != null && !cached.isEmpty()) {
+                // an entry that this configuration can't place is one to
+                // resolve again, offline that resolution reaches for
+                // repositories that aren't there and the stored names are
+                // all there is
+                if (offline() || ClasspathJars.placesEveryEntry(classpathTargets(scope), cached)) {
+                    return ClasspathJars.resolveCachedFiles(classpathTargets(scope), cached);
+                }
             }
         }
 
-        var resolution = versionResolution(scope);
-        var resolver = new DependencyResolver(resolution, artifactRetriever(), repositories(), declared);
-        var jars = resolver.getAllDependencies(Scope.compile, Scope.runtime).stream()
-            .map(resolved -> transferredFile(resolved, resolution, artifactRetriever(), repositories(),
-                dir, scopeLibModulesDirectory(scope)))
-            .toList();
+        var transferred = classpathTransferred(scope, cache.dependencyClasspathHash());
+        // the download transfers with a resolution of the properties alone,
+        // the BOMs of the scope don't take part in the file names
+        var transfer = new ClasspathJars.Transfer(properties(), new VersionResolution(properties()), artifactRetriever(), repositories());
+        var jars = ClasspathJars.jars(declared, transferred, transfer, List.of());
 
-        cache.cacheDependencyClasspath(scope, coordinate, cacheableFiles(scopeLibModulesDirectory(scope), jars));
-        cache.writeCache();
-        return jars;
-    }
-
-    /**
-     * The transfer of a dependency writes it with the filename of its
-     * actual artifact, snapshots are timestamped and the modular and
-     * classpath jar types are regular jar files, modules also go into
-     * their own directory.
-     */
-    static File transferredFile(Dependency dependency, VersionResolution resolution, ArtifactRetriever retriever, List<Repository> repositories, File directory, File modulesDirectory) {
-        var dir = directory;
-        if (dependency.isModularJar() && modulesDirectory != null) {
-            dir = modulesDirectory;
-        }
-
-        var locations = new DependencyResolver(resolution, retriever, repositories, dependency).getTransferLocations();
-        if (locations.isEmpty()) {
-            return new File(dir, dependency.toFileName());
-        }
-        var location = locations.get(0);
-        return new File(dir, location.substring(location.lastIndexOf('/') + 1));
-    }
-
-    /**
-     * A transferred artifact always sits directly in the directory of its
-     * scope or in the modules directory, only the name and which of the
-     * two it is are stored so that the current directory configuration
-     * decides where a cached classpath points.
-     */
-    private static final String MODULE_MARKER = "*";
-
-    static List<String> cacheableFiles(File modulesDirectory, List<File> files) {
-        return files.stream()
-            .map(file -> (isInDirectory(file, modulesDirectory) ? MODULE_MARKER : "") + file.getName())
-            .toList();
-    }
-
-    static List<File> resolveCachedFiles(File directory, File modulesDirectory, List<String> entries) {
-        return entries.stream().map(entry -> {
-            if (entry.startsWith(MODULE_MARKER)) {
-                var name = entry.substring(MODULE_MARKER.length());
-                return new File(modulesDirectory == null ? directory : modulesDirectory, name);
+        // an empty classpath isn't stored, a stored empty value can't be
+        // told apart from one that another tool truncated
+        if (!jars.isEmpty()) {
+            cache.cacheDependencyClasspath(scope, coordinate, jars.stream().map(ClasspathJars.Jar::entry).toList());
+            try {
+                cache.writeCache();
+            } catch (RuntimeException e) {
+                // the classpath was resolved, a cache that can't be written
+                // only makes the next lookup resolve it again
             }
-            return new File(directory, entry);
-        }).toList();
-    }
-
-    private static boolean isInDirectory(File file, File directory) {
-        return directory != null && directory.equals(file.getParentFile());
-    }
-
-    private static String classpathCoordinate(Dependency dependency) {
-        var coordinate = new StringBuilder(dependency.toArtifactString());
-        if (!dependency.classifier().isEmpty()) {
-            coordinate.append(':').append(dependency.classifier());
         }
-        if (!dependency.type().equals("jar")) {
-            coordinate.append('@').append(dependency.type());
-        }
-        return coordinate.toString();
+        return jars.stream().map(ClasspathJars.Jar::file).toList();
     }
 
-    private File scopeLibModulesDirectory(Scope scope) {
+    private String classpathResolutionsHash_ = null;
+    private final Map<Scope, DependencySet> classpathResolutions_ = new EnumMap<>(Scope.class);
+
+    private static List<Scope> classpathScopes(Scope scope) {
+        // the compile and runtime downloads divide one resolution over
+        // their two directories, the runtime one leaves out what the
+        // compile scope holds, and a runtime dependency of a compile
+        // artifact is only transferred by the runtime download
+        return (scope == Scope.compile || scope == runtime) ? List.of(Scope.compile, runtime) : List.of(scope);
+    }
+
+    private ClasspathJars.Target classpathTarget(Scope scope) {
         return switch (scope) {
-            case compile -> libCompileModulesDirectory();
-            case provided -> libProvidedModulesDirectory();
-            case runtime -> libRuntimeModulesDirectory();
-            case standalone -> libStandaloneModulesDirectory();
-            case test -> libTestModulesDirectory();
+            case compile -> ClasspathJars.compileTarget(libCompileDirectory(), libCompileModulesDirectory());
+            case provided -> ClasspathJars.scopeTarget(libProvidedDirectory(), libProvidedModulesDirectory());
+            case runtime -> ClasspathJars.runtimeTarget(libRuntimeDirectory(), libRuntimeModulesDirectory());
+            case standalone -> ClasspathJars.scopeTarget(libStandaloneDirectory(), libStandaloneModulesDirectory());
+            case test -> ClasspathJars.scopeTarget(libTestDirectory(), libTestModulesDirectory());
         };
     }
 
-    private File scopeLibDirectory(Scope scope) {
-        return switch (scope) {
-            case compile -> libCompileDirectory();
-            case provided -> libProvidedDirectory();
-            case runtime -> libRuntimeDirectory();
-            case standalone -> libStandaloneDirectory();
-            case test -> libTestDirectory();
-        };
+    private List<ClasspathJars.Target> classpathTargets(Scope scope) {
+        return classpathScopes(scope).stream().map(this::classpathTarget).toList();
+    }
+
+    private List<ClasspathJars.Transferred> classpathTransferred(Scope scope, String hash) {
+        // the resolved sets are reused across the lookups of one build, the
+        // hash covers the declarations they were resolved from so that a
+        // project instance whose dependencies changed resolves them again
+        if (!Objects.equals(hash, classpathResolutionsHash_)) {
+            classpathResolutions_.clear();
+            classpathResolutionsHash_ = hash;
+        }
+        return classpathScopes(scope).stream()
+            .map(resolved -> new ClasspathJars.Transferred(resolvedScopeDependencies(resolved), classpathTarget(resolved)))
+            .toList();
+    }
+
+    private DependencySet resolvedScopeDependencies(Scope scope) {
+        return classpathResolutions_.computeIfAbsent(scope, key -> switch (key) {
+            case compile -> dependencies().resolveCompileDependencies(properties(), artifactRetriever(), repositories());
+            case provided -> dependencies().resolveProvidedDependencies(properties(), artifactRetriever(), repositories());
+            case runtime -> dependencies().resolveRuntimeDependencies(properties(), artifactRetriever(), repositories());
+            case standalone -> dependencies().resolveStandaloneDependencies(properties(), artifactRetriever(), repositories());
+            case test -> dependencies().resolveTestDependencies(properties(), artifactRetriever(), repositories());
+        });
     }
 
     /**
@@ -1856,6 +1876,15 @@ public class BaseProject extends BuildExecutor {
      * is used. This works both for a dependency that is declared as an
      * extension itself and for one that an extension brought in
      * transitively.
+     * <p>
+     * The files are the artifacts that the wrapper transferred into the
+     * bld lib directory. bld itself is left out, the wrapper doesn't
+     * transfer it since it already runs the build.
+     * <p>
+     * They are named by the resolution of the extensions and aren't looked
+     * for on disk, so a file doesn't have to be there: all of them are
+     * missing until the wrapper transfers the extensions, and one stays
+     * missing when no repository has a jar for its artifact.
      *
      * @param groupId    the group of the dependency
      * @param artifactId the artifact of the dependency
@@ -1875,8 +1904,7 @@ public class BaseProject extends BuildExecutor {
      * <p>
      * This variant carries the full dependency identity, use it when the
      * dependency has a classifier or type. The version can be different
-     * from the dependency passed in, the resolved version of the
-     * extensions is the one that is used.
+     * from the dependency passed in.
      *
      * @param dependency the dependency to look for
      * @return the jar files of the dependency and its transitive
@@ -1896,7 +1924,7 @@ public class BaseProject extends BuildExecutor {
         if (extensionClasspath_ == null || !extensionClasspath_.hasSameDeclarationsAs(fresh)) {
             extensionClasspath_ = fresh;
         }
-        return extensionClasspath_.classpathJars(dependency, classpathCoordinate(dependency));
+        return extensionClasspath_.classpathJars(dependency, offline());
     }
 
     /**
@@ -2423,6 +2451,32 @@ public class BaseProject extends BuildExecutor {
     public void performAutoDownloadPurgeIfEnabled() {
         if (!offline() && autoDownloadPurge()) {
             performAutoDownloadPurge();
+        }
+    }
+
+    private void clearCachedDependencyClasspaths(boolean completed) {
+        // an offline command transfers and deletes nothing, the stored names
+        // still point at the artifacts that are on disk
+        if (offline() || !new File(libBldDirectory(), BldCache.BLD_CACHE).exists()) {
+            return;
+        }
+
+        try {
+            var cache = new BldCache(libBldDirectory(), new VersionResolution(properties()));
+            // writing the cache for nothing changes its timestamp, which is
+            // what a build cache of a CI run keys on
+            if (!cache.hasCachedDependencyClasspaths()) {
+                return;
+            }
+
+            cache.clearCachedDependencyClasspaths();
+            cache.writeCache();
+        } catch (RuntimeException e) {
+            // a command that already failed is the one to report, this may
+            // not replace its exception with one about the cache
+            if (completed) {
+                throw e;
+            }
         }
     }
 

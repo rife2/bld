@@ -14,10 +14,15 @@ import rife.tools.StringUtils;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 
@@ -43,7 +48,15 @@ public class BldCache {
     private static final String WRAPPER_PROPERTIES_HASH = Wrapper.WRAPPER_PROPERTIES + PROPERTY_SUFFIX_HASH;
     private static final String BLD_BUILD_HASH = "bld-build" + PROPERTY_SUFFIX_HASH;
 
-    private static final String PROPERTY_SUFFIX_CLASSPATH = ".classpath.";
+    // the entries that bld 3.0.0 and 3.0.1 stored come from a dependency
+    // tree that was resolved on its own, their versions and directories
+    // can differ from the artifacts that were transferred, the suffix
+    // changed so that they're discarded instead of read
+    private static final String PROPERTY_SUFFIX_CLASSPATH = ".classpath2.";
+    // the hash key must not start with the prefix of the entries, the
+    // sweep that a changed hash performs would remove it
+    private static final String PROPERTY_SUFFIX_CLASSPATH_HASH = ".classpath2hash";
+    private static final String PROPERTY_SUFFIX_CLASSPATH_LEGACY = ".classpath.";
 
     private static final String PROPERTY_EXTENSIONS_PREFIX = "bld.extensions";
     private static final String PROPERTY_EXTENSIONS_HASH = PROPERTY_EXTENSIONS_PREFIX + PROPERTY_SUFFIX_HASH;
@@ -52,6 +65,8 @@ public class BldCache {
     private static final String PROPERTY_EXTENSIONS_DOWNLOAD_JAVADOC = PROPERTY_EXTENSIONS_PREFIX + PROPERTY_SUFFIX_DOWNLOAD_JAVADOC;
     private static final String PROPERTY_EXTENSIONS_DEPENDENCY_TREE = PROPERTY_EXTENSIONS_PREFIX + PROPERTY_SUFFIX_DEPENDENCY_TREE;
     private static final String PROPERTY_EXTENSIONS_CLASSPATH_PREFIX = PROPERTY_EXTENSIONS_PREFIX + PROPERTY_SUFFIX_CLASSPATH;
+    private static final String PROPERTY_EXTENSIONS_CLASSPATH_HASH = PROPERTY_EXTENSIONS_PREFIX + PROPERTY_SUFFIX_CLASSPATH_HASH;
+    private static final String PROPERTY_EXTENSIONS_CLASSPATH_LEGACY_PREFIX = PROPERTY_EXTENSIONS_PREFIX + PROPERTY_SUFFIX_CLASSPATH_LEGACY;
 
     private static final String PROPERTY_DEPENDENCIES_PREFIX = "bld.dependencies";
     private static final String PROPERTY_DEPENDENCIES_HASH = PROPERTY_DEPENDENCIES_PREFIX + PROPERTY_SUFFIX_HASH;
@@ -62,6 +77,8 @@ public class BldCache {
     private static final String PROPERTY_DEPENDENCIES_RUNTIME_DEPENDENCY_TREE = PROPERTY_DEPENDENCIES_PREFIX + ".runtime" + PROPERTY_SUFFIX_DEPENDENCY_TREE;
     private static final String PROPERTY_DEPENDENCIES_TEST_DEPENDENCY_TREE = PROPERTY_DEPENDENCIES_PREFIX + ".test" + PROPERTY_SUFFIX_DEPENDENCY_TREE;
     private static final String PROPERTY_DEPENDENCIES_CLASSPATH_PREFIX = PROPERTY_DEPENDENCIES_PREFIX + PROPERTY_SUFFIX_CLASSPATH;
+    private static final String PROPERTY_DEPENDENCIES_CLASSPATH_HASH = PROPERTY_DEPENDENCIES_PREFIX + PROPERTY_SUFFIX_CLASSPATH_HASH;
+    private static final String PROPERTY_DEPENDENCIES_CLASSPATH_LEGACY_PREFIX = PROPERTY_DEPENDENCIES_PREFIX + PROPERTY_SUFFIX_CLASSPATH_LEGACY;
 
     private final File cacheDir_;
     private final VersionResolution resolution_;
@@ -71,8 +88,12 @@ public class BldCache {
     private List<File> extensionsLocalArtifacts_;
     private String extensionsDependencyTree_;
     private String dependenciesHash_;
-    private final java.util.Map<String, String> extensionClasspaths_ = new java.util.LinkedHashMap<>();
-    private final java.util.Map<String, String> dependencyClasspaths_ = new java.util.LinkedHashMap<>();
+    private String extensionClasspathHash_;
+    private String dependencyClasspathHash_;
+    private boolean clearExtensionClasspaths_ = false;
+    private boolean clearDependencyClasspaths_ = false;
+    private final Map<String, String> extensionClasspaths_ = new LinkedHashMap<>();
+    private final Map<String, String> dependencyClasspaths_ = new LinkedHashMap<>();
     private Boolean dependenciesDownloadSources_;
     private Boolean dependenciesDownloadJavadocs_;
     private String dependenciesCompileDependencyTree_;
@@ -126,15 +147,21 @@ public class BldCache {
      * @see #writeCache()
      */
     public void cacheExtensionsHash(Collection<String> repositories, Collection<String> extensions) {
+        extensionsHash_ = extensionsFingerprint(repositories, extensions);
+    }
+
+    private String extensionsFingerprint(Collection<String> repositories, Collection<String> extensions) {
+        var overrides_fp = String.join("\n", resolution_.versionOverrides().entrySet().stream().map(e -> e.getKey() + ":" + e.getValue()).toList());
+        var repositories_fp = String.join("\n", repositories);
+        var extensions_fp = String.join("\n", extensions);
+        return digest(overrides_fp + "\n" + repositories_fp + "\n" + extensions_fp + "\n");
+    }
+
+    private static String digest(String fingerprint) {
         try {
-            var overrides_fp = String.join("\n", resolution_.versionOverrides().entrySet().stream().map(e -> e.getKey() + ":" + e.getValue()).toList());
-            var repositories_fp = String.join("\n", repositories);
-            var extensions_fp = String.join("\n", extensions);
-            var fingerprint = overrides_fp + "\n" + repositories_fp + "\n" + extensions_fp + "\n";
             var digest = MessageDigest.getInstance("SHA-1");
             digest.update(fingerprint.getBytes(StandardCharsets.UTF_8));
-
-            extensionsHash_ = StringUtils.encodeHexLower(digest.digest());
+            return StringUtils.encodeHexLower(digest.digest());
         } catch (NoSuchAlgorithmException e) {
             // should not happen
             throw new RuntimeException(e);
@@ -246,6 +273,10 @@ public class BldCache {
             return false;
         }
 
+        return areLocalExtensionArtifactsUnchanged(properties);
+    }
+
+    private boolean areLocalExtensionArtifactsUnchanged(Properties properties) {
         var local_files = properties.getProperty(PROPERTY_EXTENSIONS_LOCAL);
         if (local_files != null && !local_files.isEmpty()) {
             var lines = StringUtils.split(local_files, "\n");
@@ -288,6 +319,10 @@ public class BldCache {
      * @see #writeCache()
      */
     public void cacheDependenciesHash(List<Repository> repositories, DependencyScopes dependencies) {
+        dependenciesHash_ = dependenciesFingerprint(repositories, dependencies);
+    }
+
+    private String dependenciesFingerprint(List<Repository> repositories, DependencyScopes dependencies) {
         var finger_print = new StringBuilder();
         finger_print.append(String.join("\n", resolution_.versionOverrides().entrySet().stream().map(e -> e.getKey() + ":" + e.getValue()).toList()));
         for (var repository : repositories) {
@@ -309,14 +344,7 @@ public class BldCache {
             }
         }
 
-        try {
-            var digest = MessageDigest.getInstance("SHA-1");
-            digest.update(finger_print.toString().getBytes(StandardCharsets.UTF_8));
-            dependenciesHash_ = StringUtils.encodeHexLower(digest.digest());
-        } catch (NoSuchAlgorithmException e) {
-            // should not happen
-            throw new RuntimeException(e);
-        }
+        return digest(finger_print.toString());
     }
 
     /**
@@ -486,6 +514,39 @@ public class BldCache {
         return hash.equals(properties.getProperty(PROPERTY_DEPENDENCIES_HASH));
     }
 
+    private void writeClasspaths(Properties properties) {
+        properties.keySet().removeIf(key -> key.toString().startsWith(PROPERTY_EXTENSIONS_CLASSPATH_LEGACY_PREFIX) ||
+                                            key.toString().startsWith(PROPERTY_DEPENDENCIES_CLASSPATH_LEGACY_PREFIX));
+        // a transfer of one of the two doesn't touch the artifacts of the
+        // other, discarding both would resolve them again for nothing
+        if (clearExtensionClasspaths_) {
+            clearClasspaths(properties, PROPERTY_EXTENSIONS_CLASSPATH_HASH, PROPERTY_EXTENSIONS_CLASSPATH_PREFIX);
+        } else {
+            storeClasspaths(properties, extensionClasspathHash_, PROPERTY_EXTENSIONS_CLASSPATH_HASH, PROPERTY_EXTENSIONS_CLASSPATH_PREFIX, extensionClasspaths_);
+        }
+        if (clearDependencyClasspaths_) {
+            clearClasspaths(properties, PROPERTY_DEPENDENCIES_CLASSPATH_HASH, PROPERTY_DEPENDENCIES_CLASSPATH_PREFIX);
+        } else {
+            storeClasspaths(properties, dependencyClasspathHash_, PROPERTY_DEPENDENCIES_CLASSPATH_HASH, PROPERTY_DEPENDENCIES_CLASSPATH_PREFIX, dependencyClasspaths_);
+        }
+    }
+
+    private static void clearClasspaths(Properties properties, String hashKey, String prefix) {
+        properties.remove(hashKey);
+        properties.keySet().removeIf(key -> key.toString().startsWith(prefix));
+    }
+
+    private static void storeClasspaths(Properties properties, String hash, String hashKey, String prefix, Map<String, String> classpaths) {
+        if (hash == null) {
+            return;
+        }
+        if (!hash.equals(properties.get(hashKey))) {
+            properties.put(hashKey, hash);
+            properties.keySet().removeIf(key -> key.toString().startsWith(prefix));
+        }
+        classpaths.forEach((coordinate, jars) -> properties.put(prefix + coordinate, jars));
+    }
+
     private File getCacheFile() {
         return new File(cacheDir_, BLD_CACHE);
     }
@@ -500,36 +561,156 @@ public class BldCache {
                 try (var reader = new BufferedReader(new FileReader(getCacheFile(), StandardCharsets.UTF_8))) {
                     properties.load(reader);
                 }
-            } catch (IOException e) {
-                // no-op, we'll store a new properties file when we're writing the cache
+            } catch (IOException | IllegalArgumentException e) {
+                // a cache that can't be read is one that will be written
+                // again, a malformed unicode escape throws the second
             }
         }
         return properties;
     }
 
     /**
-     * Sets the resolved classpath jar names of a single extension
+     * Sets the resolved classpath entries of a single extension
      * dependency, to store with {@link #writeCache()}.
      * <p>
-     * The names are only meaningful while the extensions hash is valid,
-     * check {@link #isExtensionsHashValid()} before using them.
+     * The entries are only meaningful while the extension classpath hash is
+     * valid, check {@link #isExtensionClasspathHashValid()} before using
+     * them. Without {@link #cacheExtensionClasspathHash(List, DependencySet)} they aren't stored.
      *
-     * @param coordinate the {@code groupId:artifactId} of the dependency
-     * @param jarNames   the jar file names of its transitive classpath
+     * @param coordinate the {@code groupId:artifactId} of the dependency, with
+     *                   its classifier and its type when those are part of its identity
+     * @param entries    the entries of its transitive classpath, stored and
+     *                   returned as they are
      * @see #getCachedExtensionClasspath
      * @since 3.0.0
      */
-    public void cacheExtensionClasspath(String coordinate, List<String> jarNames) {
-        extensionClasspaths_.put(coordinate, String.join("\n", jarNames));
+    public void cacheExtensionClasspath(String coordinate, List<String> entries) {
+        extensionClasspaths_.put(coordinate, String.join("\n", entries));
     }
 
     /**
-     * Retrieves the previously stored classpath jar names of a single
+     * Calculates the hash that corresponds to the stored classpaths of
+     * single extension dependencies.
+     * <p>
+     * This will be stored with this instance of {@code BldCache}, using {@link #writeCache()} is required to store it to disk.
+     * <p>
+     * This is kept apart from {@link #cacheExtensionsHash(List, DependencySet)},
+     * so that storing a classpath never makes a transfer look done.
+     *
+     * @param repositories the repositories to include into the hash
+     * @param extensions   the extensions to include into the hash
+     * @since 3.1.0
+     * @see #isExtensionClasspathHashValid()
+     * @see #writeCache()
+     */
+    public void cacheExtensionClasspathHash(List<Repository> repositories, DependencySet extensions) {
+        extensionClasspathHash_ = extensionsFingerprint(
+            repositories.stream().map(Objects::toString).toList(),
+            extensions.stream().map(Objects::toString).toList());
+    }
+
+    /**
+     * Determines whether the extension classpath hash stored in this
+     * {@code BldCache} instance is the same as the one stored in the cache
+     * on disk.
+     *
+     * @return {@code true} if the extension classpath hash is the same; or {@code false} otherwise
+     * @since 3.1.0
+     * @see #cacheExtensionClasspathHash
+     */
+    public boolean isExtensionClasspathHashValid() {
+        var properties = hashProperties();
+        if (properties.isEmpty()) {
+            return false;
+        }
+        if (extensionClasspathHash_ == null || !extensionClasspathHash_.equals(properties.getProperty(PROPERTY_EXTENSIONS_CLASSPATH_HASH))) {
+            return false;
+        }
+        return areLocalExtensionArtifactsUnchanged(properties);
+    }
+
+    /**
+     * Calculates the hash that corresponds to the stored classpaths of
+     * single dependencies.
+     * <p>
+     * This will be stored with this instance of {@code BldCache}, using {@link #writeCache()} is required to store it to disk.
+     * <p>
+     * This is kept apart from {@link #cacheDependenciesHash(List, DependencyScopes)}, so that
+     * storing a classpath never makes a download look done.
+     *
+     * @param repositories the repositories to include into the hash
+     * @param dependencies the dependencies to include into the hash
+     * @since 3.1.0
+     * @see #isDependencyClasspathHashValid()
+     * @see #writeCache()
+     */
+    public void cacheDependencyClasspathHash(List<Repository> repositories, DependencyScopes dependencies) {
+        dependencyClasspathHash_ = dependenciesFingerprint(repositories, dependencies);
+    }
+
+    /**
+     * Determines whether the dependency classpath hash stored in this
+     * {@code BldCache} instance is the same as the one stored in the cache
+     * on disk.
+     *
+     * @return {@code true} if the dependency classpath hash is the same; or {@code false} otherwise
+     * @since 3.1.0
+     * @see #cacheDependencyClasspathHash
+     */
+    public boolean isDependencyClasspathHashValid() {
+        var properties = hashProperties();
+        if (properties.isEmpty()) {
+            return false;
+        }
+        return dependencyClasspathHash_ != null && dependencyClasspathHash_.equals(properties.getProperty(PROPERTY_DEPENDENCIES_CLASSPATH_HASH));
+    }
+
+    String dependencyClasspathHash() {
+        return dependencyClasspathHash_;
+    }
+
+    boolean hasCachedDependencyClasspaths() {
+        return hashProperties().keySet().stream().anyMatch(key -> key.toString().startsWith(PROPERTY_DEPENDENCIES_CLASSPATH_PREFIX));
+    }
+
+    /**
+     * Discards the stored classpaths of single extension dependencies.
+     * <p>
+     * This will be stored with this instance of {@code BldCache}, using {@link #writeCache()} is required to store it to disk.
+     * <p>
+     * A transfer can add or replace artifacts without changing the
+     * declarations they were resolved from, so every transfer discards them.
+     *
+     * @since 3.1.0
+     * @see #writeCache()
+     */
+    public void clearCachedExtensionClasspaths() {
+        clearExtensionClasspaths_ = true;
+    }
+
+    /**
+     * Discards the stored classpaths of single dependencies.
+     * <p>
+     * This will be stored with this instance of {@code BldCache}, using {@link #writeCache()} is required to store it to disk.
+     * <p>
+     * A transfer can add or replace artifacts without changing the
+     * declarations they were resolved from, so every transfer discards them.
+     *
+     * @since 3.1.0
+     * @see #writeCache()
+     */
+    public void clearCachedDependencyClasspaths() {
+        clearDependencyClasspaths_ = true;
+    }
+
+    /**
+     * Retrieves the previously stored classpath entries of a single
      * extension dependency.
      *
-     * @param coordinate the {@code groupId:artifactId} of the dependency
-     * @return the stored jar file names; or {@code null} when nothing was
-     * stored for the coordinate
+     * @param coordinate the {@code groupId:artifactId} of the dependency, with
+     *                   its classifier and its type when those are part of its identity
+     * @return the stored entries; or {@code null} when nothing was stored
+     * for the coordinate
      * @since 3.0.0
      * @see #cacheExtensionClasspath
      */
@@ -542,30 +723,34 @@ public class BldCache {
     }
 
     /**
-     * Sets the resolved classpath jar names of a single dependency in a
+     * Sets the resolved classpath entries of a single dependency in a
      * scope, to store with {@link #writeCache()}.
      * <p>
-     * The names are only meaningful while the dependencies hash is valid,
-     * check {@link #isDependenciesHashValid()} before using them.
+     * The entries are only meaningful while the dependency classpath hash is
+     * valid, check {@link #isDependencyClasspathHashValid()} before using
+     * them. Without {@link #cacheDependencyClasspathHash(List, DependencyScopes)} they aren't stored.
      *
      * @param scope      the scope the dependency is declared in
-     * @param coordinate the {@code groupId:artifactId} of the dependency
-     * @param jarNames   the jar file names of its transitive classpath
+     * @param coordinate the {@code groupId:artifactId} of the dependency, with
+     *                   its classifier and its type when those are part of its identity
+     * @param entries    the entries of its transitive classpath, stored and
+     *                   returned as they are
      * @since 3.0.0
      * @see #getCachedDependencyClasspath
      */
-    public void cacheDependencyClasspath(Scope scope, String coordinate, List<String> jarNames) {
-        dependencyClasspaths_.put(scope + "." + coordinate, String.join("\n", jarNames));
+    public void cacheDependencyClasspath(Scope scope, String coordinate, List<String> entries) {
+        dependencyClasspaths_.put(scope + "." + coordinate, String.join("\n", entries));
     }
 
     /**
-     * Retrieves the previously stored classpath jar names of a single
+     * Retrieves the previously stored classpath entries of a single
      * dependency in a scope.
      *
      * @param scope      the scope the dependency is declared in
-     * @param coordinate the {@code groupId:artifactId} of the dependency
-     * @return the stored jar file names; or {@code null} when nothing was
-     * stored for the coordinate
+     * @param coordinate the {@code groupId:artifactId} of the dependency, with
+     *                   its classifier and its type when those are part of its identity
+     * @return the stored entries; or {@code null} when nothing was stored
+     * for the coordinate
      * @since 3.0.0
      * @see #cacheDependencyClasspath
      */
@@ -584,15 +769,13 @@ public class BldCache {
      */
     public void writeCache() {
         var properties = hashProperties();
-
+        writeClasspaths(properties);
         try {
             if (extensionsHash_ != null) {
                 if (!extensionsHash_.equals(properties.get(PROPERTY_EXTENSIONS_HASH))) {
                     properties.put(PROPERTY_EXTENSIONS_HASH, extensionsHash_);
                     properties.remove(PROPERTY_EXTENSIONS_DEPENDENCY_TREE);
-                    properties.keySet().removeIf(key -> key.toString().startsWith(PROPERTY_EXTENSIONS_CLASSPATH_PREFIX));
                 }
-                extensionClasspaths_.forEach((coordinate, jars) -> properties.put(PROPERTY_EXTENSIONS_CLASSPATH_PREFIX + coordinate, jars));
 
                 if (extensionsDependencyTree_ != null) {
                     properties.put(PROPERTY_EXTENSIONS_DEPENDENCY_TREE, extensionsDependencyTree_);
@@ -627,9 +810,7 @@ public class BldCache {
                     properties.remove(PROPERTY_DEPENDENCIES_PROVIDED_DEPENDENCY_TREE);
                     properties.remove(PROPERTY_DEPENDENCIES_RUNTIME_DEPENDENCY_TREE);
                     properties.remove(PROPERTY_DEPENDENCIES_TEST_DEPENDENCY_TREE);
-                    properties.keySet().removeIf(key -> key.toString().startsWith(PROPERTY_DEPENDENCIES_CLASSPATH_PREFIX));
                 }
-                dependencyClasspaths_.forEach((coordinate, jars) -> properties.put(PROPERTY_DEPENDENCIES_CLASSPATH_PREFIX + coordinate, jars));
 
                 if (dependenciesCompileDependencyTree_ != null) {
                     properties.put(PROPERTY_DEPENDENCIES_COMPILE_DEPENDENCY_TREE, dependenciesCompileDependencyTree_);
@@ -658,8 +839,34 @@ public class BldCache {
 
             cacheDir_.mkdirs();
 
-            try (var writer = new BufferedWriter(new FileWriter(getCacheFile(), StandardCharsets.UTF_8))) {
-                properties.store(writer, null);
+            // a cache file that was written over and cut short parses
+            // without complaining, the entries that are left are read as
+            // if they were all that was stored
+            File temp_file;
+            try {
+                temp_file = File.createTempFile(BLD_CACHE, null, cacheDir_);
+            } catch (IOException e) {
+                // the directory doesn't take new files, writing the cache
+                // itself can still work and is better than not writing it
+                try (var writer = new BufferedWriter(new FileWriter(getCacheFile(), StandardCharsets.UTF_8))) {
+                    properties.store(writer, null);
+                }
+                return;
+            }
+
+            try {
+                try (var writer = new BufferedWriter(new FileWriter(temp_file, StandardCharsets.UTF_8))) {
+                    properties.store(writer, null);
+                }
+                // the temp file is in the cache directory so that the move
+                // stays on the same filesystem and can be atomic
+                try {
+                    Files.move(temp_file.toPath(), getCacheFile().toPath(), StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temp_file.toPath(), getCacheFile().toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                temp_file.delete();
             }
         } catch (IOException e) {
             throw new RuntimeException(e);

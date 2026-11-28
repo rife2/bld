@@ -300,12 +300,12 @@ public class Wrapper {
         var config = libBldDirectory(WRAPPER_PROPERTIES);
         if (config.exists()) {
             wrapperPropertiesFile_ = config;
-            wrapperProperties_.load(new FileReader(config));
+            loadWrapperProperties(config);
         } else {
             config = libDirectory(WRAPPER_PROPERTIES);
             if (config.exists()) {
                 wrapperPropertiesFile_ = config;
-                wrapperProperties_.load(new FileReader(config));
+                loadWrapperProperties(config);
             }
         }
 
@@ -485,6 +485,13 @@ public class Wrapper {
 
     private File libDirectory(String path) {
         return Path.of(currentDir_.getAbsolutePath(), "..", "lib", path).toFile();
+    }
+
+    private void loadWrapperProperties(File config)
+    throws IOException {
+        try (var reader = new FileReader(config, StandardCharsets.UTF_8)) {
+            wrapperProperties_.load(reader);
+        }
     }
 
     private File libBldDirectory(String path) {

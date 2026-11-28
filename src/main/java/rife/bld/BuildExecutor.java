@@ -12,6 +12,7 @@ import rife.ioc.HierarchicalProperties;
 import rife.tools.ExceptionUtils;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
@@ -96,7 +97,9 @@ public class BuildExecutor {
         if (bld_properties_file.exists() && bld_properties_file.isFile() && bld_properties_file.canRead()) {
             try {
                 var bld = new Properties();
-                bld.load(new FileReader(bld_properties_file));
+                try (var reader = new FileReader(bld_properties_file, StandardCharsets.UTF_8)) {
+                    bld.load(reader);
+                }
                 bld_properties = new HierarchicalProperties();
                 bld_properties.putAll(bld);
 
@@ -110,7 +113,9 @@ public class BuildExecutor {
         if (local_properties_file.exists() && local_properties_file.isFile() && local_properties_file.canRead()) {
             try {
                 var local = new Properties();
-                local.load(new FileReader(local_properties_file));
+                try (var reader = new FileReader(local_properties_file, StandardCharsets.UTF_8)) {
+                    local.load(reader);
+                }
                 local_properties = new HierarchicalProperties();
                 local_properties.putAll(local);
 

@@ -9,6 +9,7 @@ import rife.tools.exceptions.FileUtilsErrorException;
 
 import java.io.*;
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static rife.bld.dependencies.Dependency.*;
@@ -118,15 +119,43 @@ public class DependencyResolver {
      * @since 1.5
      */
     public DependencySet getAllDependencies(Scope... scopes) {
+        return getAllDependencies(dependency -> true, scopes);
+    }
+
+    /**
+     * Retrieves all the transitive dependencies of the resolved dependency for the
+     * provided scopes, without resolving the dependencies of the ones that the
+     * provided predicate rejects.
+     * <p>
+     * A rejected dependency is part of the result, its own tree is not walked and
+     * its POM is not retrieved.
+     *
+     * @param descendInto the predicate that decides whether the dependencies of a
+     *                    resolved dependency are resolved in turn, it is called for
+     *                    every dependency the resolution considers, more than once
+     *                    for one dependency and also for candidates that never reach
+     *                    the result, so it may only depend on the identity of the
+     *                    dependency it is given
+     * @param scopes      the scopes to return the transitive dependencies for
+     * @return the requested transitive dependencies; or an empty {@linkplain DependencySet}
+     * if no transitive dependencies could be found or the dependency doesn't exist in
+     * the provided repositories
+     * @since 3.1.0
+     */
+    public DependencySet getAllDependencies(Predicate<Dependency> descendInto, Scope... scopes) {
         var prefetcher = new PomPrefetcher(resolution_, retriever_, repositories_);
         try {
-            return getAllDependencies(prefetcher, scopes);
+            return getAllDependencies(prefetcher, descendInto, scopes);
         } finally {
             prefetcher.shutdown();
         }
     }
 
     DependencySet getAllDependencies(PomPrefetcher prefetcher, Scope... scopes) {
+        return getAllDependencies(prefetcher, dependency -> true, scopes);
+    }
+
+    DependencySet getAllDependencies(PomPrefetcher prefetcher, Predicate<Dependency> descendInto, Scope... scopes) {
         var result = new DependencySet();
         var overridden = resolution_.overrideDeclaredDependency(dependency_);
         result.add(overridden);
@@ -134,7 +163,10 @@ public class DependencyResolver {
         var dependency_queue = new ArrayList<PomDependency>();
 
         var parent = overridden;
-        var next_dependencies = getMavenPom(parent).getDependencies(scopes);
+        Set<PomDependency> next_dependencies = null;
+        if (descendInto.test(overridden)) {
+            next_dependencies = getMavenPom(parent).getDependencies(scopes);
+        }
 
         while (parent != null && next_dependencies != null) {
             // remove any next dependencies that are already queued
@@ -146,7 +178,7 @@ public class DependencyResolver {
             dependency_queue.addAll(next_dependencies);
             // speculatively retrieve the POMs of the queued dependencies in
             // parallel so that they are cached when they're processed in order
-            prefetcher.prefetch(next_dependencies);
+            prefetcher.prefetch(next_dependencies, descendInto);
 
             // unless we find the next set of dependencies to add, stop resolving
             parent = null;
@@ -163,9 +195,11 @@ public class DependencyResolver {
                     // we found a dependency that was added to the result, get its
                     // dependencies so that they can be added to the queue after
                     // filtering
-                    parent = dependency;
-                    next_dependencies = new DependencyResolver(resolution_, retriever_, repositories_, dependency).getMavenPom(parent).getDependencies(scopes);
-                    break;
+                    if (descendInto.test(dependency)) {
+                        parent = dependency;
+                        next_dependencies = new DependencyResolver(resolution_, retriever_, repositories_, dependency).getMavenPom(parent).getDependencies(scopes);
+                        break;
+                    }
                 }
             }
         }
