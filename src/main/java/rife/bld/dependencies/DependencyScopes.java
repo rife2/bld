@@ -297,19 +297,77 @@ public class DependencyScopes extends LinkedHashMap<Scope, DependencySet> {
             null);
     }
 
-    private DependencySet resolveScopedDependencies(HierarchicalProperties properties, ArtifactRetriever retriever, List<Repository> repositories, Scope scope, Scope[] resolvedScopes, Scope[] transitiveScopes, DependencySet excluded) {
+    private DependencySet resolveScopedDependencies(HierarchicalProperties properties, ArtifactRetriever retriever, List<Repository> repositories, Scope scope, Scope[] resolvedScopes, Scope[] transitiveScopes, DependencySet shared) {
         var roots = new ArrayList<Dependency>();
         for (var resolved_scope : resolvedScopes) {
             var scoped_dependencies = get(resolved_scope);
             if (scoped_dependencies != null) {
-                roots.addAll(scoped_dependencies);
+                for (var root : scoped_dependencies) {
+                    // the version of a root decides which POM is read, so a
+                    // root that the other scope already settled on is pinned
+                    // here and not through the resolution
+                    roots.add(sharedVersion(shared, root));
+                }
             }
         }
-        var resolution = new VersionResolution(properties, retriever, repositories, effectiveBoms(scope));
+        var boms = effectiveBoms(scope);
+        // the subtraction below goes by artifact and not by version, so an
+        // artifact that both resolutions reach has to come out of them at
+        // the same version, otherwise only one of the two reaches disk and
+        // what the other one pulled in stays behind with nothing naming it
+        var resolution = shared == null
+            ? new VersionResolution(properties, retriever, repositories, boms)
+            : new SharedVersionResolution(properties, retriever, repositories, boms, shared);
         var dependencies = new ParallelDependencyResolver(resolution, retriever, repositories).resolveAllDependencies(roots, transitiveScopes);
-        if (excluded != null) {
-            dependencies.removeAll(excluded);
+        if (shared != null) {
+            dependencies.removeAll(shared);
         }
         return dependencies;
+    }
+
+    /**
+     * Resolves the versions of a scope that divides one resolution with
+     * another one, pinning every artifact that the other scope already
+     * settled on to the version it settled on.
+     * <p>
+     * The BOMs of a scope apply to the scopes that compose it and not the
+     * other way around, so the scope that is resolved first is the one that
+     * decides, and this resolution follows it rather than mediating again.
+     */
+    private static class SharedVersionResolution extends VersionResolution {
+        private final DependencySet shared_;
+
+        SharedVersionResolution(HierarchicalProperties properties, ArtifactRetriever retriever, List<Repository> repositories, List<Bom> boms, DependencySet shared) {
+            super(properties, retriever, repositories, boms);
+            shared_ = shared;
+        }
+
+        @Override
+        public Dependency overrideDeclaredDependency(Dependency declared) {
+            return sharedVersion(super.overrideDeclaredDependency(declared));
+        }
+
+        @Override
+        public Dependency overrideTransitiveDependency(Dependency transitive) {
+            return sharedVersion(super.overrideTransitiveDependency(transitive));
+        }
+
+        private Dependency sharedVersion(Dependency dependency) {
+            return DependencyScopes.sharedVersion(shared_, dependency);
+        }
+    }
+
+    /**
+     * Returns a dependency at the version that another scope's resolution
+     * settled on, or the dependency itself when that resolution doesn't
+     * hold it.
+     */
+    private static Dependency sharedVersion(DependencySet shared, Dependency dependency) {
+        var instance = shared == null ? null : shared.get(dependency);
+        if (instance == null) {
+            return dependency;
+        }
+        return new Dependency(dependency.groupId(), dependency.artifactId(), instance.version(),
+            dependency.classifier(), dependency.type(), dependency.exclusions(), dependency.parent());
     }
 }
