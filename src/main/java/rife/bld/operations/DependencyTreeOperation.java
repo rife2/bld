@@ -249,7 +249,10 @@ public class DependencyTreeOperation extends AbstractOperation<DependencyTreeOpe
                     extensionRepositories().add(resolved);
                 }
             }
-            extensionDependencies().scope(compile).addAll(wrapper.extensions().stream().map(Dependency::parse).toList());
+            // the same declarations have to produce the same hash as the
+            // wrapper, which applies the version overrides of the properties
+            var extension_resolution = new VersionResolution(extensionProperties());
+            extensionDependencies().scope(compile).addAll(wrapper.extensions().stream().map(d -> extension_resolution.overrideDependency(Dependency.parse(d))).toList());
         } catch (IOException e) {
             throw new RuntimeException(e);
         }

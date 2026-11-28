@@ -81,6 +81,9 @@ public class WrapperExtensionResolver {
         purgeExtensionDependencies(filenames);
 
         cache.cacheExtensionsLocalArtifacts(localArtifacts_);
+        // the transfers can have replaced the artifacts that the stored
+        // classpaths point at
+        cache.clearCachedExtensionClasspaths();
         cache.writeCache();
 
         if (headerPrinted_) {
@@ -130,8 +133,10 @@ public class WrapperExtensionResolver {
 
     private void purgeExtensionDependencies(Set<String> filenames) {
         for (var file : destinationDirectory_.listFiles()) {
+            // the cache is written through a temp file next to it, which
+            // a concurrent bld can have in flight
             if (file.getName().startsWith(Wrapper.WRAPPER_PREFIX) ||
-                file.getName().equals(Wrapper.BLD_CACHE)) {
+                file.getName().startsWith(Wrapper.BLD_CACHE)) {
                 continue;
             }
             if (!filenames.contains(file.getName())) {
