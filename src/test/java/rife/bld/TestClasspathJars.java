@@ -1032,7 +1032,12 @@ public class TestClasspathJars {
             var cache_path = new File(project.libBldDirectory(), BldCache.BLD_CACHE).toPath();
             var written = Files.readAttributes(cache_path, java.nio.file.attribute.BasicFileAttributes.class).fileKey();
             materialize(project.dependencyClasspathJars(test, "com.example", "other"));
-            assertNotEquals(written, Files.readAttributes(cache_path, java.nio.file.attribute.BasicFileAttributes.class).fileKey());
+            // the move puts a different file in place instead of writing
+            // into the one that was there, Windows has no file key to tell
+            // the two apart so there it stays unchecked
+            if (written != null) {
+                assertNotEquals(written, Files.readAttributes(cache_path, java.nio.file.attribute.BasicFileAttributes.class).fileKey());
+            }
             assertEquals(List.of(BldCache.BLD_CACHE),
                 Arrays.stream(project.libBldDirectory().list()).filter(name -> name.startsWith(BldCache.BLD_CACHE)).toList());
         } finally {
