@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Predicate;
 
 /**
  * Speculatively retrieves POMs in parallel so that they are already cached
@@ -44,13 +45,15 @@ class PomPrefetcher {
         }
     }
 
-    void prefetch(Collection<PomDependency> candidates) {
+    void prefetch(Collection<PomDependency> candidates, Predicate<Dependency> descendInto) {
         if (executor_ == null) {
             return;
         }
         for (var candidate : candidates) {
             var dependency = resolution_.overrideTransitiveDependency(candidate.convertToDependency());
-            if (submitted_.add(dependency)) {
+            // the POM of a dependency that isn't descended into is never
+            // read, retrieving it speculatively would defeat that
+            if (descendInto.test(dependency) && submitted_.add(dependency)) {
                 executor_.submit(() -> {
                     try {
                         new DependencyResolver(resolution_, retriever_, repositories_, dependency).getMavenPom(dependency);

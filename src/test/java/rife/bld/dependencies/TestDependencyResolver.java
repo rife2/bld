@@ -2532,6 +2532,81 @@ public class TestDependencyResolver {
         }
     }
 
+    @Test
+    void testGetAllDependenciesWithoutDescendingIntoADependency()
+    throws Exception {
+        var graph = Map.of(
+            "root", List.of("child1", "child2"),
+            "child1", List.of("grandchild"));
+        var requested = Collections.synchronizedList(new ArrayList<String>());
+        var server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/", exchange -> {
+            var segments = exchange.getRequestURI().getPath().split("/");
+            var artifact = segments[segments.length - 3];
+            requested.add(artifact);
+            var body = buildPom(artifact, graph.getOrDefault(artifact, List.of())).getBytes();
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        try {
+            var repositories = List.of(new Repository("http://localhost:" + server.getAddress().getPort() + "/"));
+            var root = new Dependency("com.example", "root", new VersionNumber(1, 0, 0));
+            // a retriever that doesn't cache keeps the speculative POM
+            // prefetching out of the requests that are counted
+            var resolver = new DependencyResolver(VersionResolution.dummy(), ArtifactRetriever.instance(), repositories, root);
+
+            var dependencies = resolver.getAllDependencies(
+                dependency -> !dependency.artifactId().equals("child1"), Scope.compile, Scope.runtime);
+
+            // child1 is part of the result, the tree below it isn't
+            assertEquals(List.of("root", "child1", "child2"),
+                dependencies.stream().map(Dependency::artifactId).toList());
+            assertFalse(requested.contains("child1"), requested.toString());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void testGetAllDependenciesWithoutDescendingIntoADependencyWhilePrefetching()
+    throws Exception {
+        var graph = Map.of(
+            "root", List.of("child1", "child2"),
+            "child1", List.of("grandchild"));
+        var requested = Collections.synchronizedList(new ArrayList<String>());
+        var server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/", exchange -> {
+            var segments = exchange.getRequestURI().getPath().split("/");
+            var artifact = segments[segments.length - 3];
+            requested.add(artifact);
+            var body = buildPom(artifact, graph.getOrDefault(artifact, List.of())).getBytes();
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        try {
+            var repositories = List.of(new Repository("http://localhost:" + server.getAddress().getPort() + "/"));
+            var root = new Dependency("com.example", "root", new VersionNumber(1, 0, 0));
+            // the caching retriever enables the speculative POM prefetching,
+            // which may not retrieve what the walk doesn't descend into either
+            var resolver = new DependencyResolver(VersionResolution.dummy(), ArtifactRetriever.cachingInstance(), repositories, root);
+
+            var dependencies = resolver.getAllDependencies(
+                dependency -> !dependency.artifactId().equals("child1"), Scope.compile, Scope.runtime);
+
+            assertEquals(List.of("root", "child1", "child2"),
+                dependencies.stream().map(Dependency::artifactId).toList());
+            assertFalse(requested.contains("child1"), requested.toString());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static String buildPom(String artifact, List<String> children) {
         var dependencies = new StringBuilder();
         for (var child : children) {
