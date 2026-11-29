@@ -17,6 +17,8 @@ import java.nio.file.*;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.jar.*;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -742,14 +744,8 @@ public class Wrapper {
             var options = new ArrayList<>(List.of("-d", buildBldDirectory().getAbsolutePath(), "-cp", classpath));
             options.addAll(bldJavacOptions());
             var compilation_task = compiler.getTask(null, file_manager, diagnostics, options, null, compilation_units);
-            if (!compilation_task.call()) {
-                if (!diagnostics.getDiagnostics().isEmpty()) {
-                    for (var diagnostic : diagnostics.getDiagnostics()) {
-                        System.err.print(diagnostic.toString() + System.lineSeparator());
-                    }
-
-                    return 1;
-                }
+            if (!runCompilation(compilation_task::call, diagnostics, System.err::print)) {
+                return 1;
             }
         }
 
@@ -769,6 +765,17 @@ public class Wrapper {
         var process = process_builder.start();
 
         return process.waitFor();
+    }
+
+    // a compilation can fail without reporting a single diagnostic, in which
+    // case launching anyway would run the build against classes that aren't there
+    static boolean runCompilation(Supplier<Boolean> compilation, DiagnosticCollector<JavaFileObject> diagnostics, Consumer<String> output) {
+        var success = compilation.get();
+        for (var diagnostic : diagnostics.getDiagnostics()) {
+            output.accept(diagnostic.toString() + System.lineSeparator());
+        }
+
+        return success;
     }
 
     private static String findJavaExecutable() {
