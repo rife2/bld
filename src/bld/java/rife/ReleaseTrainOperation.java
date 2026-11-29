@@ -15,7 +15,6 @@ import java.io.File;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.URL;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -1412,7 +1411,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
 
     private Published availability(String url) {
         try {
-            var connection = (HttpURLConnection) new URL(url).openConnection();
+            var connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
             connection.setRequestMethod("HEAD");
             connection.setConnectTimeout(10_000);
             connection.setReadTimeout(10_000);

@@ -386,37 +386,39 @@ class Xml2MavenPom extends Xml2Data {
     private static final Pattern MAVEN_PROPERTY = Pattern.compile("\\$\\{([^<>{}]+)}");
 
     private String resolveMavenProperties(String data) {
+        return resolveMavenProperties(data, new HashSet<>());
+    }
+
+    private String resolveMavenProperties(String data, Set<String> resolving) {
         if (data == null) {
             return null;
         }
 
-        boolean replaced;
-        do {
-            replaced = false;
-
-            var processed_data = new StringBuilder();
-            var matcher = MAVEN_PROPERTY.matcher(data);
-            var last_end = 0;
-            while (matcher.find()) {
-                if (matcher.groupCount() == 1) {
-                    var property = matcher.group(1);
-                    if (mavenProperties_.containsKey(property)) {
-                        processed_data.append(data, last_end, matcher.start());
-                        processed_data.append(mavenProperties_.get(property));
-                        last_end = matcher.end();
-
-                        replaced = true;
-                    }
+        var processed_data = new StringBuilder();
+        var matcher = MAVEN_PROPERTY.matcher(data);
+        var last_end = 0;
+        while (matcher.find()) {
+            var property = matcher.group(1);
+            // a property that is already being resolved refers to itself,
+            // directly or through the ones in between, its placeholder is
+            // left alone so that the expansion terminates
+            if (mavenProperties_.containsKey(property) && resolving.add(property)) {
+                processed_data.append(data, last_end, matcher.start());
+                // an element without character data has no value at all,
+                // which expands to nothing
+                var value = mavenProperties_.get(property);
+                if (value != null) {
+                    processed_data.append(resolveMavenProperties(value, resolving));
                 }
+                resolving.remove(property);
+                last_end = matcher.end();
             }
-            if (last_end < data.length()) {
-                processed_data.append(data.substring(last_end));
-            }
+        }
+        if (last_end < data.length()) {
+            processed_data.append(data.substring(last_end));
+        }
 
-            data = processed_data.toString();
-        } while (replaced);
-
-        return data;
+        return processed_data.toString();
     }
 
     private void resetState() {

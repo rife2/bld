@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import rife.bld.dependencies.Dependency;
 import rife.bld.dependencies.Repository;
 import rife.bld.dependencies.VersionNumber;
+import rife.bld.dependencies.VersionResolution;
 import rife.bld.operations.DependencyTreeOperation;
 import rife.bld.operations.DownloadOperation;
 import rife.bld.wrapper.WrapperExtensionResolver;
@@ -43,6 +44,10 @@ public class TestBldCacheLifecycle {
 
         void enableAutoDownloadPurge() {
             autoDownloadPurge = true;
+        }
+
+        void enableDownloadSources() {
+            downloadSources = true;
         }
     }
 
@@ -189,6 +194,68 @@ public class TestBldCacheLifecycle {
     }
 
     @Test
+    void testClasspathJarsLookupDoesntSkipTheDownload() throws Exception {
+        // the lookup stores a hash of its own, the artifacts of these
+        // declarations still have to be transferred
+        var requests = new AtomicInteger();
+        var server = createArtifactServer(Map.of(
+            "tool:1.0.0", pom("tool", "1.0.0", "")), requests);
+        server.start();
+        var tmp = Files.createTempDirectory("cachelifecycle").toFile();
+        try {
+            var build1 = new LifecycleProject(tmp, serverRepository(server));
+            build1.dependencies().scope(provided)
+                .include(new Dependency("com.example", "tool", new VersionNumber(1, 0, 0)));
+            build1.dependencyClasspathJars(provided, "com.example", "tool");
+            assertTrue(requests.get() > 0);
+            assertFalse(new File(build1.libProvidedDirectory(), "tool-1.0.0.jar").exists());
+
+            var build2 = new LifecycleProject(tmp, serverRepository(server));
+            build2.enableAutoDownloadPurge();
+            build2.dependencies().scope(provided)
+                .include(new Dependency("com.example", "tool", new VersionNumber(1, 0, 0)));
+            build2.performAutoDownloadPurgeIfEnabled();
+            assertTrue(new File(build2.libProvidedDirectory(), "tool-1.0.0.jar").exists());
+        } finally {
+            server.stop(0);
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testAutoDownloadPurgeDiscardsTheCachedClasspaths() throws Exception {
+        // the transfer of the automatic download can replace the artifacts
+        // that the stored names point at
+        var requests = new AtomicInteger();
+        var server = createArtifactServer(Map.of(
+            "tool:1.0.0", pom("tool", "1.0.0", "")), requests);
+        server.start();
+        var tmp = Files.createTempDirectory("cachelifecycle").toFile();
+        try {
+            var build1 = new LifecycleProject(tmp, serverRepository(server));
+            build1.enableAutoDownloadPurge();
+            build1.dependencies().scope(provided)
+                .include(new Dependency("com.example", "tool", new VersionNumber(1, 0, 0)));
+            build1.performAutoDownloadPurgeIfEnabled();
+            build1.dependencyClasspathJars(provided, "com.example", "tool");
+            var cache_file = new File(build1.libBldDirectory(), BldCache.BLD_CACHE);
+            assertTrue(FileUtils.readString(cache_file).contains("classpath2"));
+
+            // the sources of the dependencies are transferred as well now
+            var build2 = new LifecycleProject(tmp, serverRepository(server));
+            build2.enableAutoDownloadPurge();
+            build2.enableDownloadSources();
+            build2.dependencies().scope(provided)
+                .include(new Dependency("com.example", "tool", new VersionNumber(1, 0, 0)));
+            build2.performAutoDownloadPurgeIfEnabled();
+            assertFalse(FileUtils.readString(cache_file).contains("classpath2"));
+        } finally {
+            server.stop(0);
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
     void testAutoDownloadPurgeLifecycle() throws Exception {
         var requests = new AtomicInteger();
         var server = createArtifactServer(Map.of(
@@ -286,6 +353,49 @@ public class TestBldCacheLifecycle {
             var operation2 = new DependencyTreeOperation().fromProject(build2);
             operation2.executeOnce();
             assertEquals(operation1.dependencyTree(), operation2.dependencyTree());
+            assertEquals(settled, requests.get());
+        } finally {
+            server.stop(0);
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testDependencyTreeKeepsTheExtensionHashOfTheWrapper() throws Exception {
+        // the wrapper applies the version overrides of the properties to
+        // the extension declarations before it hashes them, a tree that
+        // hashes the declarations themselves writes a hash of its own over
+        // it and the next wrapper start transfers every extension again
+        var requests = new AtomicInteger();
+        var server = createArtifactServer(Map.of(
+            "ext:1.0.0", pom("ext", "1.0.0", ""),
+            "ext:2.0.0", pom("ext", "2.0.0", "")), requests);
+        server.start();
+        var tmp = Files.createTempDirectory("cachelifecycle").toFile();
+        try {
+            var repository = "http://localhost:" + server.getAddress().getPort() + "/";
+            var build = new LifecycleProject(tmp, serverRepository(server));
+            writeWrapperProperties(build, server, "com.example:ext:1.0.0",
+                VersionResolution.PROPERTY_OVERRIDE_PREFIX + "=com.example:ext:2.0.0");
+            // the wrapper hands its properties to the resolver, the tree
+            // operation reads them from the file
+            var wrapper_properties = new Properties();
+            wrapper_properties.put(VersionResolution.PROPERTY_OVERRIDE_PREFIX, "com.example:ext:2.0.0");
+            new WrapperExtensionResolver(tmp, build.libBldDirectory(),
+                new Properties(), wrapper_properties,
+                List.of(repository), List.of("com.example:ext:1.0.0"),
+                false, false).updateExtensions();
+
+            // the tree operation reads the same declarations and writes the
+            // extension hash as well
+            new DependencyTreeOperation().fromProject(build).executeOnce();
+            var settled = settledRequests(requests);
+
+            // the wrapper still considers its extensions up to date
+            new WrapperExtensionResolver(tmp, build.libBldDirectory(),
+                new Properties(), wrapper_properties,
+                List.of(repository), List.of("com.example:ext:1.0.0"),
+                false, false).updateExtensions();
             assertEquals(settled, requests.get());
         } finally {
             server.stop(0);

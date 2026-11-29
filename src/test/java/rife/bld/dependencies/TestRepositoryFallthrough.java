@@ -15,6 +15,7 @@ import rife.tools.FileUtils;
 import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
@@ -167,7 +168,7 @@ public class TestRepositoryFallthrough {
         }
     }
 
-    private static Repository serverRepository(HttpServer server) {
+    static Repository serverRepository(HttpServer server) {
         return new Repository("http://localhost:" + server.getAddress().getPort() + "/");
     }
 
@@ -182,7 +183,10 @@ public class TestRepositoryFallthrough {
         return server;
     }
 
-    private static HttpServer createArtifactServer(Map<String, String> poms, Map<String, String> metadata)
+    // the content is encoded as UTF-8 and not with the platform default
+    // since a byte order mark in it has to arrive as the bytes a
+    // repository would serve
+    static HttpServer createArtifactServer(Map<String, String> poms, Map<String, String> metadata)
     throws IOException {
         var server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext("/", exchange -> {
@@ -192,16 +196,16 @@ public class TestRepositoryFallthrough {
             if (filename.endsWith(".pom") && segments.length >= 3) {
                 var content = poms.get(segments[segments.length - 3] + ":" + segments[segments.length - 2]);
                 if (content != null) {
-                    body = content.getBytes();
+                    body = content.getBytes(StandardCharsets.UTF_8);
                 }
             } else if (filename.endsWith(".jar") && segments.length >= 3) {
                 if (poms.containsKey(segments[segments.length - 3] + ":" + segments[segments.length - 2])) {
-                    body = "jar".getBytes();
+                    body = "jar".getBytes(StandardCharsets.UTF_8);
                 }
             } else if (filename.equals("maven-metadata.xml") && segments.length >= 2) {
                 var content = metadata.get(segments[segments.length - 2]);
                 if (content != null) {
-                    body = content.getBytes();
+                    body = content.getBytes(StandardCharsets.UTF_8);
                 }
             }
             if (body == null) {
@@ -216,11 +220,11 @@ public class TestRepositoryFallthrough {
         return server;
     }
 
-    private static String dependency(String artifact, String version) {
+    static String dependency(String artifact, String version) {
         return "<dependency><groupId>com.example</groupId><artifactId>" + artifact + "</artifactId><version>" + version + "</version></dependency>";
     }
 
-    private static String pom(String artifact, String version, String dependencies) {
+    static String pom(String artifact, String version, String dependencies) {
         return """
             <?xml version="1.0" encoding="UTF-8"?>
             <project>
@@ -232,7 +236,7 @@ public class TestRepositoryFallthrough {
             </project>""".formatted(artifact, version, dependencies);
     }
 
-    private static String metadata(String artifact, String version) {
+    static String metadata(String artifact, String version) {
         return """
             <?xml version="1.0" encoding="UTF-8"?>
             <metadata>
