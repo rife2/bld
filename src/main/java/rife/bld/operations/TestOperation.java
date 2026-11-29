@@ -9,6 +9,7 @@ import rife.tools.FileUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Tests a Java application.
@@ -106,6 +107,18 @@ public class TestOperation<T extends TestOperation<T, O>, O extends List<String>
      */
     public T testToolOptions(List<String> options) {
         testToolOptions_.addAll(options);
+        return (T)this;
+    }
+
+    /**
+     * Configures the test tool options using a lambda configurator.
+     *
+     * @param configurer the configurer for the test tool options
+     * @return this operation instance
+     * @since 3.1.0
+     */
+    public T testToolOptions(Consumer<O> configurer) {
+        configurer.accept(testToolOptions_);
         return (T)this;
     }
 

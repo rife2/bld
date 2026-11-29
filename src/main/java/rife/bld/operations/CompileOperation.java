@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Compiles main and test sources in the relevant build directories.
@@ -187,8 +188,11 @@ public class CompileOperation extends AbstractOperation<CompileOperation> {
             options.addAll(compileOptions());
 
             var compilation_task = compiler.getTask(null, file_manager, diagnostics, options, null, compilation_units);
-            if (!compilation_task.call()) {
+            var success = compilation_task.call();
+            if (!success) {
                 diagnostics_.addAll(diagnostics.getDiagnostics());
+            }
+            if (!success || !silent()) {
                 executeProcessDiagnostics(diagnostics);
             }
 
@@ -213,6 +217,10 @@ public class CompileOperation extends AbstractOperation<CompileOperation> {
 
     /**
      * Part of the {@link #execute} operation, processes the compilation diagnostics.
+     * <p>
+     * This happens after a successful compilation too, unless the operation
+     * is silent, so the collector can be empty when there is nothing to
+     * report.
      *
      * @param diagnostics the diagnostics to process
      * @since 1.5
@@ -504,6 +512,18 @@ public class CompileOperation extends AbstractOperation<CompileOperation> {
     }
 
     /**
+     * Configures the compile options using a lambda configurator.
+     *
+     * @param configurer the configurer for the compile options
+     * @return this operation instance
+     * @since 3.1.0
+     */
+    public CompileOperation compileOptions(Consumer<JavacOptions> configurer) {
+        configurer.accept(compileOptions_);
+        return this;
+    }
+
+    /**
      * Provides the main class to use if this compilation includes @{code module-info.java}.
      *
      * @param name the main class of the module
@@ -644,7 +664,11 @@ public class CompileOperation extends AbstractOperation<CompileOperation> {
     }
 
     /**
-     * Retrieves the list of diagnostics resulting from the compilation.
+     * Retrieves the list of diagnostics resulting from a failed compilation.
+     * <p>
+     * A successful compilation reports its diagnostics without collecting
+     * them here, since {@link #execute} fails the operation when this list
+     * isn't empty, which would turn every warning into a build failure.
      *
      * @return the list of compilation diagnostics
      * @since 1.5

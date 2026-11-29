@@ -37,6 +37,22 @@ public class TestJUnitOperation {
     }
 
     @Test
+    void testJavaOptionsLambda() {
+        var op = new JUnitOperation().javaOptions(o -> o.initialHeapSize(1));
+
+        assertEquals(1, op.javaOptions().size());
+        assertTrue(op.javaOptions().contains("-Xms1m"));
+    }
+
+    @Test
+    void testTestToolOptionsLambda() {
+        var op = new JUnitOperation().testToolOptions(o -> o.scanClassPath());
+
+        assertEquals(1, op.testToolOptions().size());
+        assertTrue(op.testToolOptions().contains("--scan-classpath"));
+    }
+
+    @Test
     void testPopulation()
     throws Exception {
         var environment = Map.of("env1", "val1", "env2", "val2", "env3", "val3");
