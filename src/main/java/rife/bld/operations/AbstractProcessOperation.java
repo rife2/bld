@@ -227,10 +227,10 @@ public abstract class AbstractProcessOperation<T extends AbstractProcessOperatio
 
     /**
      * Configures the java options using a lambda configurator.
-     * <p>
+     *
      * @param configurer the configurer for the java options
      * @return this operation instance
-     * @since 3.0.2
+     * @since 3.1.0
      */
     public T javaOptions(Consumer<JavaOptions> configurer) {
         configurer.accept(javaOptions_);

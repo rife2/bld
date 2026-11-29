@@ -12,6 +12,7 @@ import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;
 import java.io.File;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -295,6 +296,161 @@ public class TestJavadocOperation {
             assertTrue(main_app_html.exists());
             assertTrue(index_html.exists());
             assertTrue(index_all_html.exists());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testUndocumentedMembersAreNotReported()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            assertTrue(generateUndocumented(tmp, null).isEmpty());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testADocLintOptionOfItsOwnReportsThemAgain()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var reported = generateUndocumented(tmp, JavadocOptions.DocLinkOption.ALL);
+
+            assertTrue(reported.stream().anyMatch(r -> r.contains("WARNING")), reported.toString());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    private List<String> generateUndocumented(File tmp, JavadocOptions.DocLinkOption docLint)
+    throws Exception {
+        var source_file = new File(tmp, "Source1.java");
+
+        FileUtils.writeString("""
+            public class Source1 {
+                public String name(String prefix) {
+                    return prefix + "source1";
+                }
+            }
+            """, source_file);
+
+        var build = new File(tmp, "build");
+        var reported = new ArrayList<String>();
+        var operation = new JavadocOperation() {
+            public void executeProcessDiagnostics(DiagnosticCollector<JavaFileObject> diagnostics) {
+                diagnostics.getDiagnostics().forEach(d -> reported.add(d.getKind() + ": " + d.getMessage(null)));
+            }
+        };
+        operation.buildDirectory(build)
+            .sourceFiles(List.of(source_file));
+        if (docLint != null) {
+            operation.javadocOptions().docLint(docLint);
+        }
+        operation.execute();
+        assertTrue(new File(build, "Source1.html").exists());
+
+        return reported;
+    }
+
+    @Test
+    void testExecuteGenerationWarnings()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var reported = generateWithAnEmptyParagraphTag(tmp, false);
+
+            assertTrue(reported.stream().anyMatch(r -> r.contains("WARNING")), reported.toString());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testExecuteSilentGenerationWarnings()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            assertTrue(generateWithAnEmptyParagraphTag(tmp, true).isEmpty());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    private List<String> generateWithAnEmptyParagraphTag(File tmp, boolean silent)
+    throws Exception {
+        var source_file = new File(tmp, "Source1.java");
+
+        // the default doclint checks leave out the ones about members
+        // without documentation, so this has to be a problem of another kind
+        FileUtils.writeString("""
+            /**
+             * A documented class.
+             * <p>
+             */
+            public class Source1 {
+                /**
+                 * Names the source.
+                 *
+                 * @param prefix the prefix to put in front
+                 * @return the name of the source
+                 */
+                public String name(String prefix) {
+                    return prefix + "source1";
+                }
+            }
+            """, source_file);
+
+        var build = new File(tmp, "build");
+        var reported = new ArrayList<String>();
+        var operation = new JavadocOperation() {
+            public void executeProcessDiagnostics(DiagnosticCollector<JavaFileObject> diagnostics) {
+                // the message itself is localized, the kind isn't
+                diagnostics.getDiagnostics().forEach(d -> reported.add(d.getKind() + ": " + d.getMessage(null)));
+            }
+        };
+        operation.buildDirectory(build)
+            .sourceFiles(List.of(source_file))
+            .silent(silent);
+        // a collected warning fails the build, execute() throws as soon as
+        // the diagnostics aren't empty
+        operation.execute();
+        assertTrue(new File(build, "Source1.html").exists());
+
+        return reported;
+    }
+
+    @Test
+    void testExecuteSilentGenerationErrors()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var source_file = new File(tmp, "Source1.java");
+
+            FileUtils.writeString("""
+                public class Source1 {
+                    public final String;
+                }
+                """, source_file);
+
+            var reported = new ArrayList<String>();
+            var operation = new JavadocOperation() {
+                public void executeProcessDiagnostics(DiagnosticCollector<JavaFileObject> diagnostics) {
+                    // the message itself is localized, the kind isn't
+                    diagnostics.getDiagnostics().forEach(d -> reported.add(d.getKind() + ": " + d.getMessage(null)));
+                }
+            };
+            operation.buildDirectory(new File(tmp, "build"))
+                .sourceFiles(List.of(source_file))
+                .silent(true);
+
+            assertThrows(ExitStatusException.class, operation::execute);
+            // silent only keeps a successful generation quiet, the
+            // diagnostics that fail the build still say why
+            assertTrue(reported.stream().anyMatch(r -> r.contains("ERROR")), reported.toString());
+            assertFalse(operation.diagnostics().isEmpty());
         } finally {
             FileUtils.deleteDirectory(tmp);
         }

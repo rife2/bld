@@ -37,11 +37,19 @@ public class TestJUnitOperation {
     }
 
     @Test
-    void tesJavaOptionsLambda() {
+    void testJavaOptionsLambda() {
         var op = new JUnitOperation().javaOptions(o -> o.initialHeapSize(1));
 
         assertEquals(1, op.javaOptions().size());
-        assertTrue(op.javaOptions_.contains("-Xms1m"));
+        assertTrue(op.javaOptions().contains("-Xms1m"));
+    }
+
+    @Test
+    void testTestToolOptionsLambda() {
+        var op = new JUnitOperation().testToolOptions(o -> o.scanClassPath());
+
+        assertEquals(1, op.testToolOptions().size());
+        assertTrue(op.testToolOptions().contains("--scan-classpath"));
     }
 
     @Test

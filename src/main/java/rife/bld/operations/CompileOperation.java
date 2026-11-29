@@ -217,6 +217,10 @@ public class CompileOperation extends AbstractOperation<CompileOperation> {
 
     /**
      * Part of the {@link #execute} operation, processes the compilation diagnostics.
+     * <p>
+     * This happens after a successful compilation too, unless the operation
+     * is silent, so the collector can be empty when there is nothing to
+     * report.
      *
      * @param diagnostics the diagnostics to process
      * @since 1.5
@@ -507,13 +511,12 @@ public class CompileOperation extends AbstractOperation<CompileOperation> {
         return this;
     }
 
-
     /**
      * Configures the compile options using a lambda configurator.
-     * <p>
+     *
      * @param configurer the configurer for the compile options
      * @return this operation instance
-     * @since 3.0.2
+     * @since 3.1.0
      */
     public CompileOperation compileOptions(Consumer<JavacOptions> configurer) {
         configurer.accept(compileOptions_);
@@ -661,7 +664,11 @@ public class CompileOperation extends AbstractOperation<CompileOperation> {
     }
 
     /**
-     * Retrieves the list of diagnostics resulting from the compilation.
+     * Retrieves the list of diagnostics resulting from a failed compilation.
+     * <p>
+     * A successful compilation reports its diagnostics without collecting
+     * them here, since {@link #execute} fails the operation when this list
+     * isn't empty, which would turn every warning into a build failure.
      *
      * @return the list of compilation diagnostics
      * @since 1.5

@@ -30,13 +30,22 @@ public class JavadocOperation extends AbstractOperation<JavadocOperation> {
     private final List<String> modulePath_ = new ArrayList<>();
     private final List<File> sourceFiles_ = new ArrayList<>();
     private final List<File> sourceDirectories_ = new ArrayList<>();
+    /**
+     * The doclint checks that are used when the operation has no doclint
+     * option of its own, everything except the ones about members without
+     * documentation.
+     *
+     * @since 3.1.0
+     */
+    public static final String DEFAULT_DOCLINT = "all,-missing";
+
     private final JavadocOptions javadocOptions_ = new JavadocOptions();
     private final List<Diagnostic<? extends JavaFileObject>> diagnostics_ = new ArrayList<>();
     private final List<Pattern> included_ = new ArrayList<>();
     private final List<Pattern> excluded_ = new ArrayList<>();
 
     /**
-     * Performs the compile operation.
+     * Performs the javadoc operation.
      *
      * @since 1.5.10
      */
@@ -120,17 +129,31 @@ public class JavadocOperation extends AbstractOperation<JavadocOperation> {
             if (!modulePath.isEmpty()) {
                 options.addAll(List.of("-p", FileUtils.joinPaths(modulePath)));
             }
+            // doclint warns about every member without documentation, which
+            // is noise for most projects, a project that wants those sets a
+            // doclint option itself. The other checks stay on, they report
+            // errors that are meant to fail the build
+            if (javadocOptions().stream().noneMatch(o -> o.startsWith("-Xdoclint"))) {
+                options.add("-Xdoclint:" + DEFAULT_DOCLINT);
+            }
             options.addAll(javadocOptions());
             var documentation_task = documentation.getTask(null, file_manager, diagnostics, null, options, compilation_units);
-            if (!documentation_task.call()) {
+            var success = documentation_task.call();
+            if (!success) {
                 diagnostics_.addAll(diagnostics.getDiagnostics());
+            }
+            if (!success || !silent()) {
                 executeProcessDiagnostics(diagnostics);
             }
         }
     }
 
     /**
-     * Part of the {@link #execute} operation, processes the compilation diagnostics.
+     * Part of the {@link #execute} operation, processes the generation diagnostics.
+     * <p>
+     * This happens after a successful generation too, unless the operation
+     * is silent, so the collector can be empty when there is nothing to
+     * report.
      *
      * @param diagnostics the diagnostics to process
      * @since 1.5.10
@@ -303,10 +326,10 @@ public class JavadocOperation extends AbstractOperation<JavadocOperation> {
 
     /**
      * Configures the javadoc options using a lambda configurator.
-     * <p>
+     *
      * @param configurer the configurer for the javadoc options
      * @return this operation instance
-     * @since 3.0.2
+     * @since 3.1.0
      */
     public JavadocOperation javadocOptions(Consumer<JavadocOptions> configurer) {
         configurer.accept(javadocOptions_);
@@ -466,9 +489,13 @@ public class JavadocOperation extends AbstractOperation<JavadocOperation> {
     }
 
     /**
-     * Retrieves the list of diagnostics resulting from the compilation.
+     * Retrieves the list of diagnostics resulting from a failed generation.
+     * <p>
+     * A successful generation reports its diagnostics without collecting
+     * them here, since {@link #execute} fails the operation when this list
+     * isn't empty, which would turn every warning into a build failure.
      *
-     * @return the list of compilation diagnostics
+     * @return the list of generation diagnostics
      * @since 1.5.10
      */
     public List<Diagnostic<? extends JavaFileObject>> diagnostics() {

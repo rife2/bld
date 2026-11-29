@@ -67,10 +67,10 @@ public class JlinkOperation extends AbstractToolProviderOperation<JlinkOperation
 
     /**
      * Configures the jlink options using a lambda configurator.
-     * <p>
+     *
      * @param configurer the configurer for the jlink options
      * @return this operation instance
-     * @since 3.0.2
+     * @since 3.1.0
      */
     public JlinkOperation jlinkOptions(Consumer<JlinkOptions> configurer) {
         configurer.accept(jlinkOptions_);

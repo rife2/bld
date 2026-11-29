@@ -92,10 +92,10 @@ public class JpackageOperation extends AbstractToolProviderOperation<JpackageOpe
 
     /**
      * Configures the jpackage options using a lambda configurator.
-     * <p>
+     *
      * @param configurer the configurer for the jpackage options
      * @return this operation instance
-     * @since 3.0.2
+     * @since 3.1.0
      */
     public JpackageOperation jpackageOptions(Consumer<JpackageOptions> configurer) {
         configurer.accept(jpackageOptions_);

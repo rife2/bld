@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.PrintStream;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -71,8 +72,7 @@ public class TestCompileOperation {
             .testSourceFiles(List.of(test_source_file1, test_source_file2))
             .mainSourceDirectories(List.of(main_source_directory1, main_source_directory2))
             .testSourceDirectories(List.of(test_source_directory1, test_source_directory2))
-            .compileOptions(List.of(compile_option1, compile_option2))
-            .compileOptions(o -> o.encoding("UTF-8"));
+            .compileOptions(List.of(compile_option1, compile_option2));
 
         assertEquals(build_main_directory, operation1.buildMainDirectory());
         assertEquals(build_test_directory, operation1.buildTestDirectory());
@@ -322,6 +322,109 @@ public class TestCompileOperation {
 
             assertTrue(main_app_class.exists());
             assertTrue(test_app_class.exists());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testExecuteCompilationWarnings()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var reported = compileWithADeprecationWarning(tmp, false);
+
+            assertTrue(reported.stream().anyMatch(r -> r.contains("WARNING")), reported.toString());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testExecuteSilentCompilationWarnings()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            assertTrue(compileWithADeprecationWarning(tmp, true).isEmpty());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    private List<String> compileWithADeprecationWarning(File tmp, boolean silent)
+    throws Exception {
+        var source_file1 = new File(tmp, "Source1.java");
+        var source_file2 = new File(tmp, "Source2.java");
+
+        FileUtils.writeString("""
+            public class Source1 {
+                @Deprecated
+                public static String name() {
+                    return "source1";
+                }
+            }
+            """, source_file1);
+
+        FileUtils.writeString("""
+            public class Source2 {
+                public final String name_;
+                public Source2() {
+                    name_ = Source1.name();
+                }
+            }
+            """, source_file2);
+
+        var build_main = new File(tmp, "buildMain");
+        var reported = new ArrayList<String>();
+        var operation = new CompileOperation() {
+            public void executeProcessDiagnostics(DiagnosticCollector<JavaFileObject> diagnostics) {
+                // the message itself is localized, the kind isn't
+                diagnostics.getDiagnostics().forEach(d -> reported.add(d.getKind() + ": " + d.getMessage(null)));
+            }
+        };
+        operation.buildMainDirectory(build_main)
+            .buildTestDirectory(new File(tmp, "buildTest"))
+            .mainSourceFiles(List.of(source_file1, source_file2))
+            .compileOptions(List.of("-Xlint:deprecation"))
+            .silent(silent);
+        // a collected warning fails the build, execute() throws as soon as
+        // the diagnostics aren't empty
+        operation.execute();
+        assertTrue(new File(build_main, "Source2.class").exists());
+
+        return reported;
+    }
+
+    @Test
+    void testExecuteSilentCompilationErrors()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var source_file = new File(tmp, "Source1.java");
+
+            FileUtils.writeString("""
+                public class Source1 {
+                    public final String;
+                }
+                """, source_file);
+
+            var reported = new ArrayList<String>();
+            var operation = new CompileOperation() {
+                public void executeProcessDiagnostics(DiagnosticCollector<JavaFileObject> diagnostics) {
+                    // the message itself is localized, the kind isn't
+                    diagnostics.getDiagnostics().forEach(d -> reported.add(d.getKind() + ": " + d.getMessage(null)));
+                }
+            };
+            operation.buildMainDirectory(new File(tmp, "buildMain"))
+                .buildTestDirectory(new File(tmp, "buildTest"))
+                .mainSourceFiles(List.of(source_file))
+                .silent(true);
+
+            assertThrows(ExitStatusException.class, operation::execute);
+            // silent only keeps a successful compilation quiet, the
+            // diagnostics that fail the build still say why
+            assertTrue(reported.stream().anyMatch(r -> r.contains("ERROR")), reported.toString());
+            assertFalse(operation.diagnostics().isEmpty());
         } finally {
             FileUtils.deleteDirectory(tmp);
         }

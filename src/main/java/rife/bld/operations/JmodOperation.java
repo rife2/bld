@@ -112,10 +112,10 @@ public class JmodOperation extends AbstractToolProviderOperation<JmodOperation> 
 
     /**
      * Configures the jmod options using a lambda configurator.
-     * <p>
+     *
      * @param configurer the configurer for the jmod options
      * @return this operation instance
-     * @since 3.0.2
+     * @since 3.1.0
      */
     public JmodOperation jmodOptions(Consumer<JmodOptions> configurer) {
         configurer.accept(jmodOptions_);
