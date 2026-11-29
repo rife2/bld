@@ -16,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
 import static rife.bld.dependencies.Scope.compile;
 
-// the properties below refer to each other in circles, which the expansion
-// used to follow forever, so a test that fails has to be able to interrupt it
+// the properties below refer to each other in circles, so a test that fails
+// here hangs instead of going red and has to be interrupted
 @Timeout(value = 10, unit = SECONDS, threadMode = SEPARATE_THREAD)
 public class TestXml2MavenPom {
     @Test
