@@ -404,7 +404,12 @@ class Xml2MavenPom extends Xml2Data {
             // left alone so that the expansion terminates
             if (mavenProperties_.containsKey(property) && resolving.add(property)) {
                 processed_data.append(data, last_end, matcher.start());
-                processed_data.append(resolveMavenProperties(mavenProperties_.get(property), resolving));
+                // an element without character data has no value at all,
+                // which expands to nothing
+                var value = mavenProperties_.get(property);
+                if (value != null) {
+                    processed_data.append(resolveMavenProperties(value, resolving));
+                }
                 resolving.remove(property);
                 last_end = matcher.end();
             }

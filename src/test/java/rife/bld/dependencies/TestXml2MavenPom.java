@@ -57,6 +57,12 @@ public class TestXml2MavenPom {
     }
 
     @Test
+    void testEmptyPropertyExpandsToNothing() {
+        assertEquals("1.0.0-", dependencyVersion("<empty></empty>", "1.0.0-${empty}"));
+        assertEquals("1.0.0-", dependencyVersion("<blank>   </blank>", "1.0.0-${blank}"));
+    }
+
+    @Test
     void testNestedPropertiesKeepResolving() {
         var levels = 30;
         var properties = IntStream.range(0, levels)
