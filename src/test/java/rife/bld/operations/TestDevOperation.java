@@ -43,6 +43,7 @@ public class TestDevOperation {
         assertTrue(operation.sourceDirectories().isEmpty());
         assertNull(operation.compileOperation());
         assertNull(operation.debugPort());
+        assertNull(operation.triggerFile());
     }
 
     @Test
@@ -442,7 +443,7 @@ public class TestDevOperation {
                 await("changed sources are compiled", () -> compilations.get() == 2);
                 Thread.sleep(2000);
                 assertEquals(2, compilations.get(), "a batch of changes compiles once");
-                assertTrue(errors.toString().contains("The compilation failed, the application keeps running with its previous classes until the sources compile again."), errors.toString());
+                assertTrue(errors.toString().contains("The compilation failed, the application isn't restarted until the sources compile again."), errors.toString());
 
                 new File(sources, "B.java").delete();
                 await("deleted sources are compiled", () -> compilations.get() == 3);
@@ -459,6 +460,46 @@ public class TestDevOperation {
     }
 
     @Test
+    void testCommandListOnlyPassesTheTriggerFileWhenItsCompiled()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var trigger = new File(work_directory, DevOperation.TRIGGER_FILE_NAME);
+            var operation = new DevOperation()
+                .workDirectory(work_directory)
+                .mainClass("com.example.AppSite")
+                .triggerFile(trigger);
+            assertFalse(operation.usesTriggerFile(), "the reloader watches the class files when nothing compiles");
+            assertFalse(operation.executeConstructProcessCommandList().stream()
+                .anyMatch(a -> a.startsWith("-D" + DevOperation.RELOAD_TRIGGER_PROPERTY)));
+
+            operation.compileOperation(CompileOperation::new);
+            assertTrue(operation.usesTriggerFile());
+            assertTrue(operation.executeConstructProcessCommandList()
+                .contains("-D" + DevOperation.RELOAD_TRIGGER_PROPERTY + "=" + trigger.getAbsolutePath()));
+
+            assertFalse(operation.triggerFile(null).usesTriggerFile());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testFromProjectTriggersFromTheBuildDirectory()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var project = testProject(work_directory, new ArrayList<>());
+            var operation = new DevOperation().fromProject(project);
+
+            assertEquals(new File(project.buildDirectory(), DevOperation.TRIGGER_FILE_NAME), operation.triggerFile());
+            assertTrue(operation.usesTriggerFile());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
     void testFromProjectKeepsAConfiguredCompilation()
     throws Exception {
         var work_directory = Files.createTempDirectory("test").toFile();
@@ -468,6 +509,21 @@ public class TestDevOperation {
             var operation = new DevOperation().compileOperation(compilation).fromProject(project);
 
             assertSame(compilation, operation.compileOperation());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testFromProjectKeepsAConfiguredTriggerFile()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var project = testProject(work_directory, new ArrayList<>());
+            var trigger = new File(work_directory, "elsewhere");
+            var operation = new DevOperation().triggerFile(trigger).fromProject(project);
+
+            assertEquals(trigger, operation.triggerFile());
         } finally {
             FileUtils.deleteDirectory(work_directory);
         }
@@ -525,6 +581,92 @@ public class TestDevOperation {
             // the source that stays is on the enumerated list and on the frozen one
             assertTrue(new File(project.buildMainDirectory(), "Stays.class").isFile());
             assertTrue(reported.toString().contains("Skipped main source file '" + gone.getAbsolutePath() + "' that isn't there"), reported.toString());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testTouchingTheTriggerFileCreatesItAndMovesItsTime()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var trigger = new File(new File(work_directory, "build"), DevOperation.TRIGGER_FILE_NAME);
+            var operation = new DevOperation().triggerFile(trigger);
+
+            operation.touchTriggerFile();
+            assertTrue(trigger.isFile(), "the directory of the trigger file is created too");
+
+            var past = (System.currentTimeMillis() - 60000) / 1000 * 1000;
+            assertTrue(trigger.setLastModified(past));
+            operation.touchTriggerFile();
+            assertTrue(trigger.lastModified() > past, "the trigger file that exists is touched");
+            assertEquals(0, trigger.length(), "only the modification time of the trigger file moves");
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testExecuteOnlyTouchesTheTriggerFileAfterASuccessfulCompilation()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var classes = compileStubReloader(work_directory);
+            var stop = new File(work_directory, "stop");
+            var sources = new File(work_directory, "src");
+            sources.mkdirs();
+            var source = new File(sources, "A.java");
+            FileUtils.writeString("class A {}", source);
+
+            // the build directory doesn't exist yet, like on a first build
+            var trigger = new File(new File(work_directory, "build"), DevOperation.TRIGGER_FILE_NAME);
+            var compilations = new AtomicInteger();
+            var fails = new AtomicBoolean();
+            var output = new StringBuilder();
+            var operation = stubbedOperation(classes, stop, "0", output)
+                .sourceDirectories(List.of(sources))
+                .triggerFile(trigger)
+                .compileOperation(() -> new CompileOperation() {
+                    public void execute()
+                    throws ExitStatusException {
+                        compilations.incrementAndGet();
+                        if (fails.get()) {
+                            throw new ExitStatusException(ExitStatusException.EXIT_FAILURE);
+                        }
+                    }
+                });
+
+            var failure = new AtomicReference<Throwable>();
+            var runner = new Thread(() -> {
+                try {
+                    operation.execute();
+                } catch (Throwable e) {
+                    failure.set(e);
+                }
+            });
+            runner.start();
+            try {
+                await("the sources compile before the application starts", () -> output.toString().startsWith("reloader"));
+                assertTrue(trigger.isFile(), "the first compilation creates the trigger file");
+
+                // a clean removes it while the application runs
+                assertTrue(trigger.delete());
+                fails.set(true);
+                FileUtils.writeString("class A { int a; }", source);
+                await("changed sources are compiled", () -> compilations.get() == 2);
+                Thread.sleep(1000);
+                assertFalse(trigger.exists(), "a failed compilation leaves the trigger file alone");
+
+                fails.set(false);
+                FileUtils.writeString("class A { int a; int b; }", source);
+                await("the trigger file is created again", trigger::isFile);
+            } finally {
+                FileUtils.writeString("", stop);
+                runner.join(20000);
+            }
+            assertFalse(runner.isAlive());
+            assertNull(failure.get());
         } finally {
             FileUtils.deleteDirectory(work_directory);
         }

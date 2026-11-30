@@ -34,6 +34,9 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
     public static final String DEBUG_OPTION = "--debug";
     public static final String RELOADER_CLASS = "rife.engine.Reloader";
     public static final String RELOAD_DEBUG_PROPERTY = "rife.reload.debug";
+    public static final String RELOAD_TRIGGER_PROPERTY = "rife.reload.trigger";
+
+    static final String TRIGGER_FILE_NAME = "reload-trigger";
 
     private static final String RELOADER_RESOURCE = RELOADER_CLASS.replace('.', '/') + ".class";
     private static final long POLL_INTERVAL_MS = 500;
@@ -47,6 +50,7 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
     protected final List<File> sourceDirectories_ = new ArrayList<>();
     protected Supplier<CompileOperation> compileOperation_ = null;
     protected String debugPort_ = null;
+    protected File triggerFile_ = null;
 
     /**
      * Part of the {@link #execute} operation, constructs the command list
@@ -61,6 +65,10 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
 
         if (debugPort_ != null) {
             args.add("-D" + RELOAD_DEBUG_PROPERTY + (debugPort_.isEmpty() ? "" : "=" + debugPort_));
+        }
+
+        if (usesTriggerFile()) {
+            args.add("-D" + RELOAD_TRIGGER_PROPERTY + "=" + triggerFile_.getAbsolutePath());
         }
 
         if (!classpath().isEmpty()) {
@@ -162,13 +170,35 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
 
         try {
             compileOperation_.get().execute();
+            if (usesTriggerFile()) {
+                touchTriggerFile();
+            }
         } catch (ExitStatusException e) {
             if (required) {
                 throw e;
             }
             if (!silent()) {
-                System.err.println("The compilation failed, the application keeps running with its previous classes until the sources compile again.");
+                System.err.println("The compilation failed, the application isn't restarted until the sources compile again.");
             }
+        }
+    }
+
+    // without a compilation nothing ever touches the trigger file, and the
+    // reloader has to keep watching the class files to notice any change
+    boolean usesTriggerFile() {
+        return triggerFile_ != null && compileOperation_ != null;
+    }
+
+    // a clean removes the trigger file while the application runs, so it's
+    // created again rather than only touched
+    void touchTriggerFile()
+    throws IOException {
+        var directory = triggerFile_.getParentFile();
+        if (directory != null) {
+            directory.mkdirs();
+        }
+        if (!triggerFile_.createNewFile() && !triggerFile_.setLastModified(System.currentTimeMillis())) {
+            throw new IOException("Couldn't touch the reload trigger file '" + triggerFile_.getAbsolutePath() + "'.");
         }
     }
 
@@ -239,8 +269,8 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
     /**
      * Configures a dev operation from a {@link BaseProject}.
      * <p>
-     * A compile operation that was already provided is kept, so that a build
-     * file can configure it before the command runs.
+     * A compile operation and a trigger file that were already provided are
+     * kept, so that a build file can configure both before the command runs.
      *
      * @param project the project to configure the dev operation from
      * @since 3.1.0
@@ -253,6 +283,9 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
             .modulePath(project.runModulePath())
             .mainClass(project.mainClass())
             .sourceDirectories(List.of(project.srcMainJavaDirectory()));
+        if (triggerFile_ == null) {
+            operation.triggerFile(new File(project.buildDirectory(), TRIGGER_FILE_NAME));
+        }
         if (compileOperation_ == null) {
             operation.compileOperation(() -> new CompileOperation() {
                 // the project enumerated its sources before this command started,
@@ -393,6 +426,37 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
      */
     public Supplier<CompileOperation> compileOperation() {
         return compileOperation_;
+    }
+
+    /**
+     * Provides the file that is touched after every successful compilation,
+     * so that the reloader restarts the application when the compilation
+     * finished instead of while its classes are still being written.
+     * <p>
+     * The file is created when it doesn't exist yet and its contents are
+     * never changed, only its modification time.
+     *
+     * @param file the trigger file; {@code null} leaves it unprovided, and
+     *             {@link #fromProject} then provides the default
+     * @return this operation instance
+     * @since 3.1.0
+     */
+    public DevOperation triggerFile(File file) {
+        triggerFile_ = file;
+        return this;
+    }
+
+    /**
+     * Retrieves the file that is touched after every successful compilation.
+     * <p>
+     * The reloader is only told about it when the sources are compiled too,
+     * and watches the class files otherwise.
+     *
+     * @return the trigger file; or {@code null} when none is provided
+     * @since 3.1.0
+     */
+    public File triggerFile() {
+        return triggerFile_;
     }
 
     /**

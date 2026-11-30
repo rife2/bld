@@ -22,13 +22,13 @@ public class DevHelp implements CommandHelp {
         return String.format("""
                 Runs the project through the reloader of RIFE2 1.11.0 or later
                 and recompiles the main sources when they change. The
-                application restarts after class changes, and the browser
-                reloads by itself after those, as well as after changes to
-                templates, resource bundles and static files. When the sources
-                don't compile, the errors are printed and the application
-                keeps running with its previous classes until they do, while a
-                compilation that fails at the start stops the command. Press
-                Ctrl-C to stop.
+                application restarts after every compilation that succeeds, and
+                the browser reloads by itself after that, as well as after
+                changes to templates, resource bundles and static files. When
+                the sources don't compile, the errors are printed and the
+                application isn't restarted until they do, while a compilation
+                that fails at the start stops the command. Press Ctrl-C to
+                stop.
 
                 Only the Java sources in src/main/java are watched, and
                 they're compiled with the project's compile configuration. A
