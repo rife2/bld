@@ -5,6 +5,8 @@
 package rife.bld.operations;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import rife.bld.WebProject;
 import rife.tools.FileUtils;
 
@@ -17,6 +19,7 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -205,10 +208,14 @@ public class TestDevOperation {
         var work_directory = Files.createTempDirectory("test").toFile();
         try {
             var ready = new File(work_directory, "ready");
-            var process = startStubbornProcess(work_directory, ready, 0);
+            var spawn = new File(work_directory, "spawn");
+            var process = startStubbornProcess(work_directory, ready, spawn);
             await("the reloader is up", ready::exists);
-            await("the application starts", () -> process.descendants().count() == 1);
-            var application = process.descendants().findFirst().orElseThrow();
+
+            var others = descendants(process);
+            FileUtils.writeString("", spawn);
+            await("the application starts", () -> !newDescendants(process, others).isEmpty());
+            var application = newDescendants(process, others);
 
             // an interrupt makes the wait throw straight away, which used to
             // leave the reloader and its application running
@@ -217,13 +224,16 @@ public class TestDevOperation {
             assertTrue(Thread.interrupted());
 
             await("the reloader is gone", () -> !process.isAlive());
-            await("the application is gone", () -> !application.isAlive());
+            await("the application is gone", () -> application.stream().noneMatch(ProcessHandle::isAlive));
         } finally {
             FileUtils.deleteDirectory(work_directory);
         }
     }
 
+    // Windows kills the reloader outright instead of asking it to stop, so it
+    // never gets to replace its application while it's stopping
     @Test
+    @DisabledOnOs(OS.WINDOWS)
     void testStopKillsTheApplicationOfARestart()
     throws Exception {
         var work_directory = Files.createTempDirectory("test").toFile();
@@ -231,18 +241,22 @@ public class TestDevOperation {
             // the application only appears after the stop has looked for it,
             // the way a restart replaces it while the reloader is stopping
             var ready = new File(work_directory, "ready");
-            var process = startStubbornProcess(work_directory, ready, 300);
+            var spawn = new File(work_directory, "spawn");
+            var process = startStubbornProcess(work_directory, ready, spawn);
             await("the reloader is up", ready::exists);
-            assertEquals(0, process.descendants().count());
 
-            var stopper = new Thread(() -> DevOperation.stop(process, 1000));
+            var others = descendants(process);
+            assertTrue(newDescendants(process, others).isEmpty());
+
+            var stopper = new Thread(() -> DevOperation.stop(process, 2000));
             stopper.start();
-            await("the application starts", () -> process.descendants().count() == 1);
-            var application = process.descendants().findFirst().orElseThrow();
+            FileUtils.writeString("", spawn);
+            await("the application starts", () -> !newDescendants(process, others).isEmpty());
+            var application = newDescendants(process, others);
             stopper.join();
 
             await("the reloader is gone", () -> !process.isAlive());
-            await("the application is gone", () -> !application.isAlive());
+            await("the application is gone", () -> application.stream().noneMatch(ProcessHandle::isAlive));
         } finally {
             FileUtils.deleteDirectory(work_directory);
         }
@@ -264,11 +278,23 @@ public class TestDevOperation {
         };
     }
 
+    // the processes a stop has to deal with, and nothing else that the
+    // operating system hangs underneath them, a console host on Windows
+    static Set<Long> descendants(Process process) {
+        return Set.copyOf(process.descendants().map(ProcessHandle::pid).toList());
+    }
+
+    static List<ProcessHandle> newDescendants(Process process, Set<Long> others) {
+        return process.descendants().filter(handle -> !others.contains(handle.pid())).toList();
+    }
+
     // a process that survives being asked to stop, and that launches a child
     // which stays alive, so that a forced kill is the only way out of both.
     // It reports that its shutdown hook is in place, since a signal that
-    // arrives while it still starts up ends it outright
-    static Process startStubbornProcess(File directory, File ready, long spawnDelayMs)
+    // arrives while it still starts up ends it outright, and it waits for the
+    // spawn file before launching the child, so that no test has to assume
+    // how long that takes
+    static Process startStubbornProcess(File directory, File ready, File spawn)
     throws Exception {
         var source = new File(directory, "Stubborn.java");
         FileUtils.writeString("""
@@ -287,7 +313,10 @@ public class TestDevOperation {
                         return;
                     }
                     new java.io.File(arguments[3]).createNewFile();
-                    Thread.sleep(Long.parseLong(arguments[0]));
+                    var spawn = new java.io.File(arguments[0]);
+                    while (!spawn.exists()) {
+                        Thread.sleep(20);
+                    }
                     new ProcessBuilder(arguments[1], "-cp", arguments[2], "Stubborn", "child").start();
                     Thread.sleep(60000);
                 }
@@ -301,7 +330,7 @@ public class TestDevOperation {
 
         var java = new File(new File(System.getProperty("java.home"), "bin"), "java").getAbsolutePath();
         return new ProcessBuilder(java, "-cp", classes.getAbsolutePath(), "Stubborn",
-            String.valueOf(spawnDelayMs), java, classes.getAbsolutePath(), ready.getAbsolutePath()).start();
+            spawn.getAbsolutePath(), java, classes.getAbsolutePath(), ready.getAbsolutePath()).start();
     }
 
     static File compileStubReloader(File directory)
