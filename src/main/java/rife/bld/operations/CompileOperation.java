@@ -266,6 +266,39 @@ public class CompileOperation extends AbstractOperation<CompileOperation> {
     }
 
     /**
+     * Configures a compile operation from another compile operation, adding
+     * all the configuration of the compilation itself to this one. Only what
+     * the other operation provides is taken over, so the build directories
+     * and the module main class stay as they are when it doesn't have them.
+     * The collected diagnostics, the verbosity and the silence of the
+     * operation aren't included.
+     *
+     * @param operation the compile operation to configure this operation from
+     * @return this operation instance
+     * @since 3.1.0
+     */
+    public CompileOperation fromOperation(CompileOperation operation) {
+        if (operation.buildMainDirectory() != null) {
+            buildMainDirectory(operation.buildMainDirectory());
+        }
+        if (operation.buildTestDirectory() != null) {
+            buildTestDirectory(operation.buildTestDirectory());
+        }
+        if (operation.moduleMainClass() != null) {
+            moduleMainClass(operation.moduleMainClass());
+        }
+        return compileMainClasspath(operation.compileMainClasspath())
+            .compileTestClasspath(operation.compileTestClasspath())
+            .compileMainModulePath(operation.compileMainModulePath())
+            .compileTestModulePath(operation.compileTestModulePath())
+            .mainSourceFiles(operation.mainSourceFiles())
+            .testSourceFiles(operation.testSourceFiles())
+            .mainSourceDirectories(operation.mainSourceDirectories())
+            .testSourceDirectories(operation.testSourceDirectories())
+            .compileOptions(operation.compileOptions());
+    }
+
+    /**
      * Provides the main build destination directory.
      *
      * @param directory the directory to use for the main build destination

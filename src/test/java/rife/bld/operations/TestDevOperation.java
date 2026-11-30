@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -453,6 +454,78 @@ public class TestDevOperation {
             assertNull(failure.get());
         } finally {
             System.setErr(err);
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testFromProjectKeepsAConfiguredCompilation()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var project = testProject(work_directory, new ArrayList<>());
+            Supplier<CompileOperation> compilation = CompileOperation::new;
+            var operation = new DevOperation().compileOperation(compilation).fromProject(project);
+
+            assertSame(compilation, operation.compileOperation());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testFromProjectCompilesWithTheProjectConfiguration()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var project = testProject(work_directory, new ArrayList<>());
+            project.compileOperation()
+                .compileMainClasspath("extra.jar")
+                .mainSourceDirectories(new File(work_directory, "generated"))
+                .compileOptions(List.of("-nowarn"));
+
+            var operation = new DevOperation().fromProject(project).compileOperation().get();
+            assertTrue(operation.compileMainClasspath().contains("extra.jar"));
+            assertTrue(operation.mainSourceDirectories().contains(new File(work_directory, "generated")));
+            assertTrue(operation.compileOptions().contains("-nowarn"));
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testFromProjectCompilesWithoutTheSourcesThatWereDeleted()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var project = testProject(work_directory, new ArrayList<>());
+            var sources = project.srcMainJavaDirectory();
+            assertTrue(sources.mkdirs());
+            var gone = new File(sources, "Gone.java");
+            FileUtils.writeString("public class Gone {}", gone);
+            FileUtils.writeString("public class Stays {}", new File(sources, "Stays.java"));
+
+            // ./bld compile dev enumerates the sources before the dev command runs
+            project.compileOperation().fromProject(project);
+            assertTrue(project.compileOperation().mainSourceFiles().contains(gone));
+
+            assertTrue(gone.delete());
+
+            var compilation = new DevOperation().silent(true).fromProject(project).compileOperation().get();
+            compilation.verbose(true);
+            var out = System.out;
+            var reported = new ByteArrayOutputStream();
+            System.setOut(new PrintStream(reported, true));
+            try {
+                compilation.execute();
+            } finally {
+                System.setOut(out);
+            }
+
+            // the source that stays is on the enumerated list and on the frozen one
+            assertTrue(new File(project.buildMainDirectory(), "Stays.class").isFile());
+            assertTrue(reported.toString().contains("Skipped main source file '" + gone.getAbsolutePath() + "' that isn't there"), reported.toString());
+        } finally {
             FileUtils.deleteDirectory(work_directory);
         }
     }

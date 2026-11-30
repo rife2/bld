@@ -238,6 +238,9 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
 
     /**
      * Configures a dev operation from a {@link BaseProject}.
+     * <p>
+     * A compile operation that was already provided is kept, so that a build
+     * file can configure it before the command runs.
      *
      * @param project the project to configure the dev operation from
      * @since 3.1.0
@@ -249,12 +252,31 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
             .classpath(project.runClasspath())
             .modulePath(project.runModulePath())
             .mainClass(project.mainClass())
-            .sourceDirectories(List.of(project.srcMainJavaDirectory()))
-            .compileOperation(() -> new CompileOperation() {
+            .sourceDirectories(List.of(project.srcMainJavaDirectory()));
+        if (compileOperation_ == null) {
+            operation.compileOperation(() -> new CompileOperation() {
+                // the project enumerated its sources before this command started,
+                // so a source that was deleted since is still on that list and
+                // javac fails on a file that isn't there
+                protected void executeBuildMainSources()
+                throws IOException {
+                    mainSourceFiles().removeIf(file -> {
+                        if (file.isFile()) {
+                            return false;
+                        }
+                        if (verbose()) {
+                            System.out.println("Skipped main source file '" + file.getAbsolutePath() + "' that isn't there");
+                        }
+                        return true;
+                    });
+                    super.executeBuildMainSources();
+                }
+
                 // the tests don't run while developing, only the main sources matter
                 protected void executeBuildTestSources() {
                 }
-            }.compileOptions(project.compileOperation().compileOptions()).fromProject(project).silent(silent()));
+            }.fromOperation(project.compileOperation()).fromProject(project).silent(silent()));
+        }
         if (project.usesRife2Agent()) {
             operation.javaOptions().javaAgent(project.getRife2AgentFile());
         }
@@ -351,7 +373,9 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
      * Provides the compile operation that's created for each compilation of
      * the changed sources.
      *
-     * @param operation the supplier of compile operations
+     * @param operation the supplier of compile operations; {@code null}
+     *                  leaves it unprovided, and {@link #fromProject} then
+     *                  provides the default
      * @return this operation instance
      * @since 3.1.0
      */

@@ -13,6 +13,9 @@ import javax.tools.JavaFileObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.PrintStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
@@ -508,6 +511,100 @@ public class TestCompileOperation {
             assertFalse(build_test_class3.exists());
         } finally {
             FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testFromOperationCopiesEveryField()
+    throws Exception {
+        var operation = new CompileOperation();
+        var fields = copiedFields();
+        assertFalse(fields.isEmpty());
+        for (var field : fields) {
+            configure(operation, field, field.getName() + "-value");
+        }
+
+        var copy = new CompileOperation().fromOperation(operation);
+        for (var field : fields) {
+            assertEquals(field.get(operation), field.get(copy),
+                "fromOperation doesn't copy the " + field.getName() + " field");
+        }
+    }
+
+    @Test
+    void testFromOperationKeepsWhatTheOtherOperationDoesntProvide() {
+        var operation = new CompileOperation()
+            .buildMainDirectory(new File("main"))
+            .buildTestDirectory(new File("test"))
+            .moduleMainClass("com.example.Main")
+            .fromOperation(new CompileOperation());
+
+        assertEquals(new File("main"), operation.buildMainDirectory());
+        assertEquals(new File("test"), operation.buildTestDirectory());
+        assertEquals("com.example.Main", operation.moduleMainClass());
+    }
+
+    @Test
+    void testFromOperationLeavesTheDiagnosticsBehind()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var source = new File(tmp, "Source1.java");
+            FileUtils.writeString("public class Source1 { void unused() { int i; i = i; } }", source);
+            var operation = new CompileOperation() {
+                // the compilation error is the point of the test, not output
+                protected void executeProcessDiagnostics(DiagnosticCollector<JavaFileObject> diagnostics) {
+                }
+            }
+                .buildMainDirectory(new File(tmp, "main"))
+                .buildTestDirectory(new File(tmp, "test"))
+                .mainSourceFiles(source);
+            operation.executeCreateBuildDirectories();
+            operation.executeBuildMainSources();
+            assertFalse(operation.diagnostics().isEmpty());
+
+            assertTrue(new CompileOperation().fromOperation(operation).diagnostics().isEmpty());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    // the configuration of a compile operation is copied in full, so a field
+    // that is added to it has to be copied as well, and this test needs to
+    // know how to make a value for its type
+    static List<Field> copiedFields() {
+        var result = new ArrayList<Field>();
+        for (var field : CompileOperation.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || field.getName().equals("diagnostics_")) {
+                continue;
+            }
+            field.setAccessible(true);
+            result.add(field);
+        }
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    static void configure(CompileOperation operation, Field field, String value)
+    throws Exception {
+        var type = field.getType();
+        if (type == File.class) {
+            field.set(operation, new File(value));
+        } else if (type == String.class) {
+            field.set(operation, value);
+        } else if (type == JavacOptions.class) {
+            ((JavacOptions) field.get(operation)).add(value);
+        } else if (List.class.isAssignableFrom(type)) {
+            var element = ((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0];
+            if (element == String.class) {
+                ((List<String>) field.get(operation)).add(value);
+            } else if (element == File.class) {
+                ((List<File>) field.get(operation)).add(new File(value));
+            } else {
+                fail("the test can't make a " + element.getTypeName() + " for the " + field.getName() + " field");
+            }
+        } else {
+            fail("the test can't make a " + type.getName() + " value for the " + field.getName() + " field");
         }
     }
 }

@@ -30,6 +30,11 @@ public class DevHelp implements CommandHelp {
                 compilation that fails at the start stops the command. Press
                 Ctrl-C to stop.
 
+                Only the Java sources in src/main/java are watched, and
+                they're compiled with the project's compile configuration. A
+                project that compiles its sources another way isn't recompiled
+                at all while it runs.
+
                 With %s the application can be debugged on port 5005, or on
                 the port that is provided after an = sign. When a debugger
                 already listens there, the application connects to it at every
