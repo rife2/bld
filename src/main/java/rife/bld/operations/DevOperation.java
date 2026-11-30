@@ -14,12 +14,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.jar.JarFile;
-import java.util.stream.Collectors;
 
 /**
  * Runs a RIFE2 web application through its reloader and recompiles the main
@@ -102,7 +102,7 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
 
         if (!reloaderAvailable()) {
             if (!silent()) {
-                System.err.println("The dev command needs the reloader of RIFE2 1.11.0 or later, which isn't on the classpath or module path.");
+                System.err.println("The dev command needs the reloader of RIFE2 1.11.0 or later, which isn't on the classpath.");
             }
             throw new ExitStatusException(ExitStatusException.EXIT_FAILURE);
         }
@@ -173,15 +173,25 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
     }
 
     // the reloader ends its application when it's asked to stop, except on
-    // Windows where it's killed outright, so the application is found first
+    // Windows where it's killed outright, so the application is found first,
+    // and found again before a forced kill since a restart replaces it
     private static void stop(Process process) {
-        var descendants = process.descendants().collect(Collectors.toSet());
+        stop(process, STOP_TIMEOUT_MS);
+    }
+
+    static void stop(Process process, long timeoutMs) {
+        var descendants = new HashSet<>(process.descendants().toList());
         process.destroy();
         try {
-            if (!process.waitFor(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+                descendants.addAll(process.descendants().toList());
                 process.destroyForcibly().waitFor();
             }
         } catch (InterruptedException e) {
+            // the reloader outlives the interrupt otherwise, and so does the
+            // application it restarted since it was found
+            descendants.addAll(process.descendants().toList());
+            process.destroyForcibly();
             Thread.currentThread().interrupt();
         }
         descendants.forEach(ProcessHandle::destroyForcibly);
@@ -200,10 +210,10 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
         return result;
     }
 
+    // the reloader is launched as a classpath main class, so one that is only
+    // on the module path can't be found at all
     boolean reloaderAvailable() {
-        var paths = new ArrayList<>(classpath());
-        paths.addAll(modulePath());
-        return reloaderAvailable(paths);
+        return reloaderAvailable(classpath());
     }
 
     static boolean reloaderAvailable(List<String> paths) {
@@ -244,13 +254,14 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
                 // the tests don't run while developing, only the main sources matter
                 protected void executeBuildTestSources() {
                 }
-            }.compileOptions(project.compileOperation().compileOptions()).fromProject(project));
+            }.compileOptions(project.compileOperation().compileOptions()).fromProject(project).silent(silent()));
         if (project.usesRife2Agent()) {
             operation.javaOptions().javaAgent(project.getRife2AgentFile());
         }
 
         // parse the leading dev arguments if any
         var args = project.arguments();
+        var parsed_options = new ArrayList<String>();
         while (!args.isEmpty()) {
             var arg = args.get(0);
             if (arg.equals(DEBUG_OPTION)) {
@@ -263,12 +274,15 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
                 args.remove(0);
                 var runArgs = arg.substring(ARGS_OPTION.length());
                 if (!runArgs.isBlank()) {
-                    runOptions_.addAll(0, Arrays.asList(runArgs.split(" ")));
+                    parsed_options.addAll(Arrays.asList(runArgs.split(" ")));
                 }
             } else {
                 break;
             }
         }
+        // the arguments from the command line come before the ones the build
+        // file provides, in the order they were given
+        runOptions_.addAll(0, parsed_options);
 
         return operation;
     }

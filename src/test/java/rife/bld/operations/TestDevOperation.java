@@ -17,6 +17,7 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -158,10 +159,147 @@ public class TestDevOperation {
             assertFalse(DevOperation.reloaderAvailable(List.of(other.getAbsolutePath())));
 
             assertFalse(new DevOperation().classpath(List.of(other.getAbsolutePath())).reloaderAvailable());
-            assertTrue(new DevOperation().classpath(List.of(other.getAbsolutePath())).modulePath(List.of(jar.getAbsolutePath())).reloaderAvailable());
+            assertTrue(new DevOperation().classpath(List.of(jar.getAbsolutePath())).reloaderAvailable());
+            // the reloader is launched as a classpath main class, so one that
+            // is only on the module path can't be found at all
+            assertFalse(new DevOperation().classpath(List.of(other.getAbsolutePath())).modulePath(List.of(jar.getAbsolutePath())).reloaderAvailable());
         } finally {
             FileUtils.deleteDirectory(work_directory);
         }
+    }
+
+    @Test
+    void testFromProjectKeepsTheOrderOfSeveralArgsOptions()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var arguments = new ArrayList<>(List.of(DevOperation.ARGS_OPTION + "--demo", DevOperation.ARGS_OPTION + "--locale=fr"));
+            var project = testProject(work_directory, arguments);
+
+            var operation = new DevOperation().runOptions("configured").fromProject(project);
+            assertEquals(List.of("--demo", "--locale=fr", "configured"), operation.runOptions());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testFromProjectSilencesTheCompilations()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var project = testProject(work_directory, new ArrayList<>());
+
+            assertFalse(new DevOperation().fromProject(project).compileOperation().get().silent());
+            assertTrue(new DevOperation().silent(true).fromProject(project).compileOperation().get().silent());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testStopKillsTheApplicationThatAnInterruptLeavesBehind()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var ready = new File(work_directory, "ready");
+            var process = startStubbornProcess(work_directory, ready, 0);
+            await("the reloader is up", ready::exists);
+            await("the application starts", () -> process.descendants().count() == 1);
+            var application = process.descendants().findFirst().orElseThrow();
+
+            // an interrupt makes the wait throw straight away, which used to
+            // leave the reloader and its application running
+            Thread.currentThread().interrupt();
+            DevOperation.stop(process, 1000);
+            assertTrue(Thread.interrupted());
+
+            await("the reloader is gone", () -> !process.isAlive());
+            await("the application is gone", () -> !application.isAlive());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testStopKillsTheApplicationOfARestart()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            // the application only appears after the stop has looked for it,
+            // the way a restart replaces it while the reloader is stopping
+            var ready = new File(work_directory, "ready");
+            var process = startStubbornProcess(work_directory, ready, 300);
+            await("the reloader is up", ready::exists);
+            assertEquals(0, process.descendants().count());
+
+            var stopper = new Thread(() -> DevOperation.stop(process, 1000));
+            stopper.start();
+            await("the application starts", () -> process.descendants().count() == 1);
+            var application = process.descendants().findFirst().orElseThrow();
+            stopper.join();
+
+            await("the reloader is gone", () -> !process.isAlive());
+            await("the application is gone", () -> !application.isAlive());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    static WebProject testProject(File directory, List<String> arguments) {
+        return new WebProject() {
+            {
+                workDirectory = directory;
+                pkg = "test.pkg";
+                name = "test";
+                mainClass = "test.pkg.AppSite";
+                version = version(0, 0, 1);
+            }
+
+            public List<String> arguments() {
+                return arguments;
+            }
+        };
+    }
+
+    // a process that survives being asked to stop, and that launches a child
+    // which stays alive, so that a forced kill is the only way out of both.
+    // It reports that its shutdown hook is in place, since a signal that
+    // arrives while it still starts up ends it outright
+    static Process startStubbornProcess(File directory, File ready, long spawnDelayMs)
+    throws Exception {
+        var source = new File(directory, "Stubborn.java");
+        FileUtils.writeString("""
+            public class Stubborn {
+                public static void main(String[] arguments)
+                throws Exception {
+                    Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                        try {
+                            Thread.sleep(60000);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }));
+                    if (arguments.length == 1) {
+                        Thread.sleep(60000);
+                        return;
+                    }
+                    new java.io.File(arguments[3]).createNewFile();
+                    Thread.sleep(Long.parseLong(arguments[0]));
+                    new ProcessBuilder(arguments[1], "-cp", arguments[2], "Stubborn", "child").start();
+                    Thread.sleep(60000);
+                }
+            }
+            """, source);
+        var classes = new File(directory, "stubborn");
+        var compile_operation = new CompileOperation()
+            .buildMainDirectory(classes)
+            .mainSourceFiles(List.of(source));
+        compile_operation.execute();
+
+        var java = new File(new File(System.getProperty("java.home"), "bin"), "java").getAbsolutePath();
+        return new ProcessBuilder(java, "-cp", classes.getAbsolutePath(), "Stubborn",
+            String.valueOf(spawnDelayMs), java, classes.getAbsolutePath(), ready.getAbsolutePath()).start();
     }
 
     static File compileStubReloader(File directory)
@@ -226,7 +364,8 @@ public class TestDevOperation {
             stubbedOperation(classes, stop, "0", output).execute();
             assertEquals("reloader com.example.AppSite 8080", output.toString());
 
-            assertThrows(ExitStatusException.class, () -> stubbedOperation(classes, stop, "3", new StringBuilder()).execute());
+            var exception = assertThrows(ExitStatusException.class, () -> stubbedOperation(classes, stop, "3", new StringBuilder()).execute());
+            assertEquals(3, exception.getExitStatus());
         } finally {
             FileUtils.deleteDirectory(work_directory);
         }

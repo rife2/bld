@@ -25,16 +25,20 @@ public class DevHelp implements CommandHelp {
                 application restarts after class changes, and the browser
                 reloads by itself after those, as well as after changes to
                 templates, resource bundles and static files. When the sources
-                don't compile, the application keeps running with its previous
-                classes until they do. Press Ctrl-C to stop.
+                don't compile, the errors are printed and the application
+                keeps running with its previous classes until they do, while a
+                compilation that fails at the start stops the command. Press
+                Ctrl-C to stop.
 
                 With %s the application can be debugged on port 5005, or on
-                the port that is provided. When a debugger already listens
-                there, the application connects to it after every restart,
-                otherwise it waits for one to attach.
+                the port that is provided after an = sign. When a debugger
+                already listens there, the application connects to it at every
+                restart, otherwise it opens the port and runs, and a debugger
+                has to be attached again after every restart.
 
-                The arguments for the application go after %s, quote them
-                when there are several, for instance %s"8080 --verbose".
+                The arguments for the application go after %s and reach the
+                main method of the application, quote them when there are
+                several, for instance %s"--demo --locale=fr".
 
                 Usage : %s [%s[=PORT]] [%sARG...]""",
             DevOperation.DEBUG_OPTION, DevOperation.ARGS_OPTION, DevOperation.ARGS_OPTION,
