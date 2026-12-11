@@ -336,7 +336,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavadocOptions modulePathStrings(List<String> paths) {
-        add("--module-path");
+        add(ToolOptionPaths.OPTION_MODULE_PATH);
         add(FileUtils.joinPaths(paths));
         return this;
     }

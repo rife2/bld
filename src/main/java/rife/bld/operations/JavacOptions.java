@@ -14,7 +14,7 @@ import java.util.Collection;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-import static rife.bld.operations.CompileOperation.COMPILE_OPTION_MODULE_PATH;
+import static rife.bld.operations.ToolOptionPaths.OPTION_MODULE_PATH;
 
 /**
  * Options for the standard javac tool.
@@ -638,7 +638,7 @@ public class JavacOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavacOptions modulePathStrings(Collection<String> paths) {
-        return addPathOption(COMPILE_OPTION_MODULE_PATH, paths);
+        return addPathOption(OPTION_MODULE_PATH, paths);
     }
 
     /**

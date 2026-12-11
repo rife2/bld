@@ -20,6 +20,9 @@ import java.util.regex.Pattern;
 
 /**
  * Generates javadocs for the main project sources.
+ * <p>
+ * A class path or module path among the javadoc options is added to the one
+ * that this operation generates with, instead of replacing it.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  * @since 1.5.10
@@ -123,20 +126,28 @@ public class JavadocOperation extends AbstractOperation<JavadocOperation> {
             var compilation_units = file_manager.getJavaFileObjectsFromFiles(filtered_sources);
             var diagnostics = new DiagnosticCollector<JavaFileObject>();
             var options = new ArrayList<>(List.of("-d", destination.getAbsolutePath()));
-            if (!classpath.isEmpty()) {
-                options.addAll(List.of("-cp", FileUtils.joinPaths(classpath)));
+            // the paths are taken out of a copy, so that a generation
+            // leaves the javadoc options of the operation as they are
+            var javadoc_options = new ArrayList<>(javadocOptions());
+
+            var class_path = ToolOptionPaths.collectClassPath(javadoc_options, classpath);
+            if (!class_path.isEmpty()) {
+                options.addAll(List.of(ToolOptionPaths.OPTION_CP, class_path));
             }
-            if (!modulePath.isEmpty()) {
-                options.addAll(List.of("-p", FileUtils.joinPaths(modulePath)));
+
+            var module_path = ToolOptionPaths.collectModulePath(javadoc_options, modulePath);
+            if (!module_path.isEmpty()) {
+                options.addAll(List.of(ToolOptionPaths.OPTION_P, module_path));
             }
+
             // doclint warns about every member without documentation, which
             // is noise for most projects, a project that wants those sets a
             // doclint option itself. The other checks stay on, they report
             // errors that are meant to fail the build
-            if (javadocOptions().stream().noneMatch(o -> o.startsWith("-Xdoclint"))) {
+            if (javadoc_options.stream().noneMatch(o -> o.startsWith("-Xdoclint"))) {
                 options.add("-Xdoclint:" + DEFAULT_DOCLINT);
             }
-            options.addAll(javadocOptions());
+            options.addAll(javadoc_options);
             var documentation_task = documentation.getTask(null, file_manager, diagnostics, null, options, compilation_units);
             var success = documentation_task.call();
             if (!success) {

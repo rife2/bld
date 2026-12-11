@@ -4,6 +4,8 @@
  */
 package rife.bld.operations;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import rife.bld.operations.exceptions.ExitStatusException;
 import rife.tools.FileUtils;
@@ -528,6 +530,228 @@ public class TestCompileOperation {
         for (var field : fields) {
             assertEquals(field.get(operation), field.get(copy),
                 "fromOperation doesn't copy the " + field.getName() + " field");
+        }
+    }
+
+    // one compiled class that the sources of these tests need, so that it's
+    // the classpath of a compilation that decides whether they compile
+    static File dependencies_;
+
+    @BeforeAll
+    static void compileTheDependency()
+    throws Exception {
+        dependencies_ = Files.createTempDirectory("test").toFile();
+        var source = new File(dependencies_, "Dep.java");
+        FileUtils.writeString("public class Dep { public static int v() { return 1; } }", source);
+        var classes = new File(dependencies_, "classes");
+        var operation = new CompileOperation()
+            .buildMainDirectory(classes)
+            .mainSourceFiles(source);
+        operation.execute();
+        assertTrue(new File(classes, "Dep.class").isFile());
+
+        // the same class as a module, for the tests that need one on a module path
+        var module_root = new File(dependencies_, "dep");
+        var package_directory = new File(module_root, "depp");
+        package_directory.mkdirs();
+        var module_info = new File(module_root, "module-info.java");
+        FileUtils.writeString("module dep { exports depp; }", module_info);
+        var module_source = new File(package_directory, "Dep.java");
+        FileUtils.writeString("package depp;\npublic class Dep { public static int v() { return 1; } }", module_source);
+        var module_operation = new CompileOperation()
+            .buildMainDirectory(dependencyModule())
+            .mainSourceFiles(module_info, module_source);
+        module_operation.execute();
+        assertTrue(new File(dependencyModule(), "module-info.class").isFile());
+    }
+
+    @AfterAll
+    static void removeTheDependency()
+    throws Exception {
+        FileUtils.deleteDirectory(dependencies_);
+    }
+
+    static File dependencyClasses() {
+        return new File(dependencies_, "classes");
+    }
+
+    static File dependencyModule() {
+        return new File(dependencies_, "module");
+    }
+
+    static CompileOperation usingTheDependency(File tmp, List<String> classpath, List<String> options)
+    throws Exception {
+        var source = new File(tmp, "Use.java");
+        FileUtils.writeString("public class Use { int x = Dep.v(); }", source);
+        return new CompileOperation()
+            .buildMainDirectory(new File(tmp, "main"))
+            .compileMainClasspath(classpath)
+            .compileOptions(options)
+            .mainSourceFiles(source)
+            .silent(true);
+    }
+
+    @Test
+    void testCompileOptionsPathAtTheEndIsAppendedToTheClasspath()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            // the classpath that bld computed is the one that holds the class,
+            // and the path of the compile options comes last
+            var operation = usingTheDependency(tmp, List.of(dependencyClasses().getAbsolutePath()),
+                List.of("-cp", new File(tmp, "elsewhere").getAbsolutePath()));
+            operation.execute();
+
+            assertTrue(operation.diagnostics().isEmpty(), operation.diagnostics().toString());
+            assertTrue(new File(operation.buildMainDirectory(), "Use.class").isFile());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testCompileOptionsPathIsAppendedEveryTimeItOccurs()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var operation = usingTheDependency(tmp, List.of(dependencyClasses().getAbsolutePath()),
+                List.of("-cp", new File(tmp, "one").getAbsolutePath(),
+                    "-cp", new File(tmp, "two").getAbsolutePath()));
+            operation.execute();
+
+            assertTrue(operation.diagnostics().isEmpty(), operation.diagnostics().toString());
+            assertTrue(new File(operation.buildMainDirectory(), "Use.class").isFile());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testCompileOptionsPathInTheInlinedShapeIsAppended()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var operation = usingTheDependency(tmp, List.of(dependencyClasses().getAbsolutePath()),
+                List.of("--class-path=" + new File(tmp, "elsewhere").getAbsolutePath()));
+            operation.execute();
+
+            assertTrue(operation.diagnostics().isEmpty(), operation.diagnostics().toString());
+            assertTrue(new File(operation.buildMainDirectory(), "Use.class").isFile());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testCompileOptionsPathReachesTheTestCompilationToo()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            // this time the compile options hold the path of the class, so
+            // both compilations need it, and the main one goes first
+            var main_source = new File(tmp, "Use.java");
+            FileUtils.writeString("public class Use { int x = Dep.v(); }", main_source);
+            var test_source = new File(tmp, "UseTest.java");
+            FileUtils.writeString("public class UseTest { int x = Dep.v(); }", test_source);
+            var options = List.of("-cp", dependencyClasses().getAbsolutePath(), "-nowarn");
+            var operation = new CompileOperation()
+                .buildMainDirectory(new File(tmp, "main"))
+                .buildTestDirectory(new File(tmp, "test"))
+                .compileMainClasspath(new File(tmp, "mainpath").getAbsolutePath())
+                .compileTestClasspath(new File(tmp, "testpath").getAbsolutePath())
+                .compileOptions(options)
+                .mainSourceFiles(main_source)
+                .testSourceFiles(test_source)
+                .silent(true);
+            operation.execute();
+
+            assertTrue(operation.diagnostics().isEmpty(), operation.diagnostics().toString());
+            assertTrue(new File(operation.buildMainDirectory(), "Use.class").isFile());
+            assertTrue(new File(operation.buildTestDirectory(), "UseTest.class").isFile());
+            assertEquals(options, operation.compileOptions(), "a compilation leaves the compile options alone");
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testCompileOptionsClasspathSpellingIsCollectedToo()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            // javac takes this spelling of the class path too, so it has to be
+            // collected like the others instead of replacing what bld computed
+            var operation = usingTheDependency(tmp, List.of(dependencyClasses().getAbsolutePath()),
+                List.of("-classpath", new File(tmp, "elsewhere").getAbsolutePath()));
+            operation.execute();
+
+            assertTrue(operation.diagnostics().isEmpty(), operation.diagnostics().toString());
+            assertTrue(new File(operation.buildMainDirectory(), "Use.class").isFile());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testCompileOptionsPathsAreCollectedWithoutAComputedClasspath()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            // nothing is computed here, so the paths of the compile options are
+            // all there is, and javac would only take the last of them
+            var operation = usingTheDependency(tmp, List.of(),
+                List.of("-cp", dependencyClasses().getAbsolutePath(),
+                    "--class-path=" + new File(tmp, "elsewhere").getAbsolutePath()));
+            operation.execute();
+
+            assertTrue(operation.diagnostics().isEmpty(), operation.diagnostics().toString());
+            assertTrue(new File(operation.buildMainDirectory(), "Use.class").isFile());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testCompileOptionsInlinedShapeThatJavacRejectsIsLeftAlone()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            // javac only takes a path behind an equals sign for its long
+            // options, so this one is reported instead of being accepted
+            var operation = usingTheDependency(tmp, List.of(),
+                List.of("-cp=" + dependencyClasses().getAbsolutePath()));
+
+            var exception = assertThrows(IllegalArgumentException.class, operation::execute);
+            assertTrue(exception.getMessage().contains("-cp="), exception.getMessage());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testCompileOptionsModulePathIsCollectedIntoTheComputedOne()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var module_root = new File(tmp, "use");
+            var package_directory = new File(module_root, "usep");
+            assertTrue(package_directory.mkdirs());
+            var module_info = new File(module_root, "module-info.java");
+            FileUtils.writeString("module use { requires dep; }", module_info);
+            var source = new File(package_directory, "Use.java");
+            FileUtils.writeString("package usep;\nimport depp.Dep;\npublic class Use { int x = Dep.v(); }", source);
+            var operation = new CompileOperation()
+                .buildMainDirectory(new File(tmp, "main"))
+                .compileMainModulePath(dependencyModule().getAbsolutePath())
+                .compileOptions(List.of("--module-path=" + new File(tmp, "elsewhere").getAbsolutePath()))
+                .mainSourceFiles(module_info, source)
+                .silent(true);
+            operation.execute();
+
+            assertTrue(operation.diagnostics().isEmpty(), operation.diagnostics().toString());
+            assertTrue(new File(operation.buildMainDirectory(), "usep/Use.class").isFile());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
         }
     }
 

@@ -325,6 +325,82 @@ public class TestJavadocOperation {
         }
     }
 
+    @Test
+    void testExecuteCollectsTheClasspathOfTheJavadocOptions()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var dependency = new File(tmp, "dependency");
+            var dependency_source = new File(tmp, "Dep.java");
+            FileUtils.writeString("public class Dep { }", dependency_source);
+            new CompileOperation()
+                .buildMainDirectory(dependency)
+                .mainSourceFiles(dependency_source)
+                .execute();
+
+            // the javadoc tool takes the last of the options that set the
+            // class path, and it can't document a supertype it can't find
+            var source = new File(tmp, "Use.java");
+            FileUtils.writeString("public class Use extends Dep { }", source);
+            var build = new File(tmp, "build");
+            var operation = new JavadocOperation()
+                .buildDirectory(build)
+                .classpath(List.of(dependency.getAbsolutePath()))
+                .sourceFiles(List.of(source))
+                .javadocOptions(List.of("-cp", new File(tmp, "elsewhere").getAbsolutePath()))
+                .silent(true);
+            operation.execute();
+
+            assertTrue(operation.diagnostics().isEmpty(), operation.diagnostics().toString());
+            assertTrue(new File(build, "Use.html").exists());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testExecuteCollectsTheModulePathOfTheJavadocOptions()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var dependency_root = new File(tmp, "dep");
+            var dependency_package = new File(dependency_root, "depp");
+            assertTrue(dependency_package.mkdirs());
+            var dependency_info = new File(dependency_root, "module-info.java");
+            FileUtils.writeString("module dep { exports depp; }", dependency_info);
+            var dependency_source = new File(dependency_package, "Dep.java");
+            FileUtils.writeString("package depp;\npublic class Dep { }", dependency_source);
+            var dependency = new File(tmp, "dependency");
+            new CompileOperation()
+                .buildMainDirectory(dependency)
+                .mainSourceFiles(dependency_info, dependency_source)
+                .execute();
+
+            // the javadoc tool takes the last of the options that set the
+            // module path, and it can't document a module it can't resolve
+            var module_root = new File(tmp, "use");
+            var module_package = new File(module_root, "usep");
+            assertTrue(module_package.mkdirs());
+            var module_info = new File(module_root, "module-info.java");
+            FileUtils.writeString("module use { requires dep; }", module_info);
+            var source = new File(module_package, "Use.java");
+            FileUtils.writeString("package usep;\npublic class Use extends depp.Dep { }", source);
+
+            var build = new File(tmp, "build");
+            var operation = new JavadocOperation()
+                .buildDirectory(build)
+                .modulePath(List.of(dependency.getAbsolutePath()))
+                .sourceFiles(List.of(module_info, source))
+                .javadocOptions(List.of("--module-path=" + new File(tmp, "elsewhere").getAbsolutePath()))
+                .silent(true);
+            operation.execute();
+
+            assertTrue(operation.diagnostics().isEmpty(), operation.diagnostics().toString());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
     private List<String> generateUndocumented(File tmp, JavadocOptions.DocLinkOption docLint)
     throws Exception {
         var source_file = new File(tmp, "Source1.java");

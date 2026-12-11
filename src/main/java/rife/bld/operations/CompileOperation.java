@@ -19,17 +19,15 @@ import java.util.function.Consumer;
 
 /**
  * Compiles main and test sources in the relevant build directories.
+ * <p>
+ * A class path or module path among the compile options is added to the one
+ * that this operation compiles with, instead of replacing it.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  * @since 1.5
  */
 public class CompileOperation extends AbstractOperation<CompileOperation> {
     static final String COMPILE_OPTION_D = "-d";
-    static final String COMPILE_OPTION_CP = "-cp";
-    static final String COMPILE_OPTION_CLASS_PATH = "--class-path";
-    static final String COMPILE_OPTION_CLASSPATH = "--classpath";
-    static final String COMPILE_OPTION_P = "-p";
-    static final String COMPILE_OPTION_MODULE_PATH = "--module-path";
 
     private File buildMainDirectory_;
     private File buildTestDirectory_;
@@ -167,25 +165,21 @@ public class CompileOperation extends AbstractOperation<CompileOperation> {
             var compilation_units = file_manager.getJavaFileObjectsFromFiles(sources);
             var diagnostics = new DiagnosticCollector<JavaFileObject>();
             var options = new ArrayList<>(List.of(COMPILE_OPTION_D, destination.getAbsolutePath()));
+            // the main and the test sources are built by their own call, so
+            // the paths are taken out of a copy that each one makes
+            var compile_options = new ArrayList<>(compileOptions());
 
-            if (!classpath.isEmpty()) {
-                var class_path = FileUtils.joinPaths(classpath);
-                class_path = removeAndAppendCompileOptionPath(class_path, COMPILE_OPTION_CP);
-                class_path = removeAndAppendCompileOptionPath(class_path, COMPILE_OPTION_CLASS_PATH);
-                class_path = removeAndAppendCompileOptionPath(class_path, COMPILE_OPTION_CLASSPATH);
-
-                options.addAll(List.of(COMPILE_OPTION_CP, class_path));
+            var class_path = ToolOptionPaths.collectClassPath(compile_options, classpath);
+            if (!class_path.isEmpty()) {
+                options.addAll(List.of(ToolOptionPaths.OPTION_CP, class_path));
             }
 
-            if (!modulePath.isEmpty()) {
-                var module_path = FileUtils.joinPaths(modulePath);
-                module_path = removeAndAppendCompileOptionPath(module_path, COMPILE_OPTION_P);
-                module_path = removeAndAppendCompileOptionPath(module_path, COMPILE_OPTION_MODULE_PATH);
-
-                options.addAll(List.of(COMPILE_OPTION_P, module_path));
+            var module_path = ToolOptionPaths.collectModulePath(compile_options, modulePath);
+            if (!module_path.isEmpty()) {
+                options.addAll(List.of(ToolOptionPaths.OPTION_P, module_path));
             }
 
-            options.addAll(compileOptions());
+            options.addAll(compile_options);
 
             var compilation_task = compiler.getTask(null, file_manager, diagnostics, options, null, compilation_units);
             var success = compilation_task.call();
@@ -203,16 +197,6 @@ public class CompileOperation extends AbstractOperation<CompileOperation> {
                 FileUtils.writeBytes(transformed_bytes, module_info_class);
             }
         }
-    }
-
-    private String removeAndAppendCompileOptionPath(String basePath, String option) {
-        var index = compileOptions_.indexOf(option);
-        if (index != -1 && index + 1 < compileOptions_.size() - 1) {
-            compileOptions_.remove(index);
-            return basePath + File.pathSeparator + compileOptions_.remove(index);
-        }
-
-        return basePath;
     }
 
     /**
