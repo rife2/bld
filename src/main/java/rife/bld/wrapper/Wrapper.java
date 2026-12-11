@@ -4,6 +4,7 @@
  */
 package rife.bld.wrapper;
 
+import rife.bld.operations.ToolOptionPaths;
 import rife.tools.*;
 import rife.tools.exceptions.FileUtilsErrorException;
 
@@ -20,7 +21,6 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.jar.*;
-import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 
 import static rife.tools.FileUtils.JAR_FILE_PATTERN;
@@ -70,7 +70,6 @@ public class Wrapper {
     static final File DISTRIBUTIONS_DIR = new File(BLD_USER_DIR, "dist");
     static final Pattern META_DATA_LOCAL_COPY = Pattern.compile("<localCopy>\\s*true\\s*</localCopy>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
     static final Pattern META_DATA_SNAPSHOT_VERSION = Pattern.compile("<snapshotVersion>.*?<value>([^<]+)</value>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-    static final Pattern OPTIONS_PATTERN = Pattern.compile("\"[^\"]+\"|\\S+");
     static final Pattern JVM_PROPERTY_PATTERN = Pattern.compile("-D(.+?)=(.*)");
 
     private static final Pattern JAR_EXCLUDE_SOURCES_PATTERN = Pattern.compile("^.*-sources\\.jar$", Pattern.CASE_INSENSITIVE);
@@ -266,6 +265,7 @@ public class Wrapper {
             addClassToJar(jar, Wrapper.LaunchMode.class);
             addClassToJar(jar, Wrapper.IoAction.class);
             addClassToJar(jar, WrapperClassLoader.class);
+            addClassToJar(jar, ToolOptionPaths.class);
             addClassToJar(jar, FileUtils.class);
             addClassToJar(jar, FileUtilsErrorException.class);
             addClassToJar(jar, InnerClassException.class);
@@ -706,13 +706,7 @@ public class Wrapper {
         args.add(findJavaExecutable());
         includeJvmProperties(arguments, args);
 
-        args.add("-cp");
-        args.add(jarFile.getAbsolutePath());
-
-        args.add("-jar");
-        args.add(jarFile.getAbsolutePath());
-
-        args.addAll(bldJavaOptions());
+        args.addAll(bldCliOptions(jarFile.getAbsolutePath(), bldJavaOptions()));
         args.addAll(arguments);
 
         var process_builder = new ProcessBuilder(args);
@@ -741,8 +735,7 @@ public class Wrapper {
         try (var file_manager = compiler.getStandardFileManager(null, null, null)) {
             var compilation_units = file_manager.getJavaFileObjectsFromFiles(bldSourceFiles());
             var diagnostics = new DiagnosticCollector<JavaFileObject>();
-            var options = new ArrayList<>(List.of("-d", buildBldDirectory().getAbsolutePath(), "-cp", classpath));
-            options.addAll(bldJavacOptions());
+            var options = bldCompileOptions(buildBldDirectory().getAbsolutePath(), classpath, bldJavacOptions());
             var compilation_task = compiler.getTask(null, file_manager, diagnostics, options, null, compilation_units);
             if (!runCompilation(compilation_task::call, diagnostics, System.err::print)) {
                 return 1;
@@ -753,10 +746,7 @@ public class Wrapper {
         java_args.add(findJavaExecutable());
         includeJvmProperties(arguments, java_args);
 
-        java_args.add("-cp");
-        java_args.add(classpath);
-
-        java_args.addAll(bldJavaOptions());
+        java_args.addAll(bldLaunchOptions(classpath, bldJavaOptions()));
         java_args.addAll(arguments);
 
         var process_builder = new ProcessBuilder(java_args);
@@ -765,6 +755,41 @@ public class Wrapper {
         var process = process_builder.start();
 
         return process.waitFor();
+    }
+
+    // javac takes the last of the options that set the same class path, so a
+    // class path among the javac options of the build is collected into the
+    // one that the wrapper puts together rather than passed along, which would
+    // replace it
+    static List<String> bldCompileOptions(String destination, String classpath, List<String> javacOptions) {
+        var javac_options = new ArrayList<>(javacOptions);
+        var class_path = ToolOptionPaths.collectClassPath(javac_options, List.of(classpath));
+        var options = new ArrayList<>(List.of("-d", destination, ToolOptionPaths.OPTION_CP, class_path));
+        options.addAll(javac_options);
+        return options;
+    }
+
+    // the java launcher gives every option behind -jar to the jar instead of to
+    // the JVM, so the java options of the build come before it. It also ignores
+    // a class path when -jar is given, and the manifest of the distribution
+    // names the class that is run, so neither is passed here
+    static List<String> bldCliOptions(String jarPath, List<String> javaOptions) {
+        var options = new ArrayList<>(javaOptions);
+        options.add("-jar");
+        options.add(jarPath);
+        return options;
+    }
+
+    // the java launcher takes the last of the options that set the same class
+    // path, so a class path among the java options of the build is collected
+    // into the one that the wrapper puts together rather than passed along,
+    // which would replace it
+    static List<String> bldLaunchOptions(String classpath, List<String> javaOptions) {
+        var java_options = new ArrayList<>(javaOptions);
+        var class_path = ToolOptionPaths.collectClassPath(java_options, List.of(classpath));
+        var options = new ArrayList<>(List.of(ToolOptionPaths.OPTION_CP, class_path));
+        options.addAll(java_options);
+        return options;
     }
 
     // a compilation can fail without reporting a single diagnostic, in which
@@ -836,10 +861,7 @@ public class Wrapper {
             return Collections.emptyList();
         }
 
-        return OPTIONS_PATTERN.matcher(wrapperProperties_.get(PROPERTY_JAVAC_OPTIONS).toString())
-            .results()
-            .map(MatchResult::group)
-            .toList();
+        return splitOptions(wrapperProperties_.get(PROPERTY_JAVAC_OPTIONS).toString());
     }
 
     public List<String> bldJavaOptions() {
@@ -847,10 +869,51 @@ public class Wrapper {
             return Collections.emptyList();
         }
 
-        return OPTIONS_PATTERN.matcher(wrapperProperties_.get(PROPERTY_JAVA_OPTIONS).toString())
-            .results()
-            .map(MatchResult::group)
-            .toList();
+        return splitOptions(wrapperProperties_.get(PROPERTY_JAVA_OPTIONS).toString());
+    }
+
+    // a double quote holds the spaces inside it together and is not part of the
+    // option, and a backslash in front of a double quote passes that quote along
+    // as part of the option, written \\" in the properties file since loading it
+    // takes one level of backslashes off. A backslash and a single quote are
+    // ordinary characters everywhere else, so a Windows path keeps its separators
+    // and a path can contain an apostrophe. That is less than CommandLineTokenizer
+    // escapes for a command file, which is a new format, while these properties
+    // are already in every project that uses bld. A quoted path that ends in a
+    // separator is the shape to avoid, since the \\" that closes it reads as a
+    // quote and holds the rest of the line together
+    static List<String> splitOptions(String options) {
+        var split = new ArrayList<String>();
+        var option = new StringBuilder();
+        var quoted = false;
+        var started = false;
+
+        for (var index = 0; index < options.length(); index++) {
+            var character = options.charAt(index);
+            if (character == '\\' && index + 1 < options.length() && options.charAt(index + 1) == '"') {
+                option.append('"');
+                index++;
+                started = true;
+            } else if (character == '"') {
+                quoted = !quoted;
+                started = true;
+            } else if (!quoted && Character.isWhitespace(character)) {
+                if (started) {
+                    split.add(option.toString());
+                    option.setLength(0);
+                    started = false;
+                }
+            } else {
+                option.append(character);
+                started = true;
+            }
+        }
+
+        if (started) {
+            split.add(option.toString());
+        }
+
+        return split;
     }
 
     private String readString(String version, URL url)

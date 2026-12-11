@@ -42,6 +42,23 @@ public class TestWrapperExtensionResolver {
             FileUtils.deleteDirectory(tmp);
         }
     }
+
+    @Test
+    void testWrapperJarContainsTheClassThatCollectsItsPaths()
+    throws Exception {
+        var tmp = Files.createTempDirectory("wrapperjar").toFile();
+        try {
+            new Wrapper().createWrapperFiles(tmp, "2.4.0-SNAPSHOT");
+
+            try (var jar = new java.util.jar.JarFile(new File(tmp, "bld-wrapper.jar"))) {
+                assertNotNull(jar.getEntry("rife/bld/operations/ToolOptionPaths.class"),
+                    "the wrapper jar doesn't contain ToolOptionPaths");
+            }
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
     @Test
     void testNoExtensions()
     throws Exception {

@@ -66,6 +66,37 @@ public class TestWrapperCompilation {
         assertTrue(reported.isEmpty());
     }
 
+    @Test
+    void testTheCompileOptionsCollectTheClasspathOfTheBuild() {
+        // javac takes the last of the options that set the class path, so the
+        // build file would compile without the class path of the wrapper
+        assertEquals(List.of("-d", "build", "-cp", "bld.jar" + File.pathSeparator + "extra.jar", "-nowarn"),
+            Wrapper.bldCompileOptions("build", "bld.jar", List.of("-cp", "extra.jar", "-nowarn")));
+
+        assertEquals(List.of("-d", "build", "-cp", "bld.jar"),
+            Wrapper.bldCompileOptions("build", "bld.jar", List.of()));
+    }
+
+    @Test
+    void testTheLaunchOptionsCollectTheClasspathOfTheBuild() {
+        assertEquals(List.of("-cp", "bld.jar" + File.pathSeparator + "extra.jar", "-Xmx1g"),
+            Wrapper.bldLaunchOptions("bld.jar", List.of("--class-path=extra.jar", "-Xmx1g")));
+
+        assertEquals(List.of("-cp", "bld.jar"),
+            Wrapper.bldLaunchOptions("bld.jar", List.of()));
+    }
+
+    @Test
+    void testTheCliOptionsComeBeforeTheJar() {
+        // the java launcher gives everything behind -jar to bld instead of to
+        // the JVM, so a java option behind it has no effect at all
+        assertEquals(List.of("-Xmx1g", "-jar", "bld.jar"),
+            Wrapper.bldCliOptions("bld.jar", List.of("-Xmx1g")));
+
+        assertEquals(List.of("-jar", "bld.jar"),
+            Wrapper.bldCliOptions("bld.jar", List.of()));
+    }
+
     private static boolean compile(String source, List<String> options, DiagnosticCollector<JavaFileObject> diagnostics, Consumer<String> output)
     throws Exception {
         var tmp = Files.createTempDirectory("bld-wrapper-compilation").toFile();
