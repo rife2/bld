@@ -35,6 +35,13 @@ public class DevHelp implements CommandHelp {
                 project that compiles its sources another way isn't recompiled
                 at all while it runs.
 
+                Precompiled templates are removed before every compilation.
+                A precompiled template is only compiled again when the file
+                it was made from is newer, so one that was made in another
+                copy or location of the project hides every edit to that
+                template. The jar, uberjar and war commands precompile them
+                again, a custom packaging command has to do that itself.
+
                 With %s the application can be debugged on port 5005, or on
                 the port that is provided after an = sign. When a debugger
                 already listens there, the application connects to it at every

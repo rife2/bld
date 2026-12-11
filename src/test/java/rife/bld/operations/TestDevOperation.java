@@ -29,6 +29,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.*;
 
 public class TestDevOperation {
     @Test
@@ -733,5 +734,194 @@ public class TestDevOperation {
         } finally {
             FileUtils.deleteDirectory(work_directory);
         }
+    }
+
+    @Test
+    void testTheStalePrecompiledTemplatesAreRemovedBeforeTheCompilation()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var templates = new File(work_directory, "main");
+            var stale = precompiledTemplate(templates, "html", "hello");
+
+            // there is no compile operation, so the compilation returns right
+            // away and only a cleanup ahead of that return can have removed it
+            var operation = new DevOperation().templatesDirectory(templates);
+            assertNull(operation.compileOperation());
+
+            operation.compile(false);
+            assertFalse(stale.exists(), "the stale precompiled template is removed");
+            assertFalse(stale.getParentFile().exists(), "the folder of the type goes with it");
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testThePrecompiledTemplatesAreRemovedBeforeTheCompileOperationRuns()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var templates = new File(work_directory, "main");
+            var template = precompiledTemplate(templates, "html", "hello");
+
+            // a compile operation of a build file can precompile the templates
+            // itself, and removing them after it ran would undo that
+            var present = new AtomicBoolean(true);
+            var operation = new DevOperation()
+                .templatesDirectory(templates)
+                .compileOperation(() -> new CompileOperation() {
+                    public void execute() {
+                        present.set(template.exists());
+                    }
+                });
+
+            operation.compile(false);
+            assertFalse(present.get(), "the precompiled templates are gone before the compilation runs");
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testEveryPrecompiledTemplateTypeIsRemoved()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var templates = new File(work_directory, "main");
+            var precompiled = new ArrayList<File>();
+            // a copied build directory brings the types of the project it came
+            // from, and a type can be dropped from the build file while its
+            // classes stay, so none of them is taken on trust
+            for (var type : List.of("html", "xml", "svg", "txt", "sql", "json", "mycustomtype")) {
+                precompiled.add(precompiledTemplate(templates, type, "hello"));
+            }
+
+            new DevOperation().templatesDirectory(templates).cleanPrecompiledTemplates();
+
+            for (var template : precompiled) {
+                assertFalse(template.exists(), template.getAbsolutePath());
+            }
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testTheClassesOutsideThePrecompiledTemplatesAreKept()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var templates = new File(work_directory, "main");
+            var template = precompiledTemplate(templates, "html", "hello");
+            var application = new File(templates, "hello/AppSite.class");
+            application.getParentFile().mkdirs();
+            FileUtils.writeString("", application);
+            var beside = new File(templates, "rife/template/Beside.class");
+            beside.getParentFile().mkdirs();
+            FileUtils.writeString("", beside);
+
+            new DevOperation().templatesDirectory(templates).cleanPrecompiledTemplates();
+
+            assertFalse(template.exists(), "the precompiled template is removed");
+            assertTrue(application.isFile(), "a class of the application is kept");
+            assertTrue(beside.isFile(), "a class in the template package itself is kept");
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testThereAreNoPrecompiledTemplatesToRemoveWithoutADirectory()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            // a build file can leave the directory unprovided, and a first
+            // build has neither the directory nor the template package in it.
+            // The unprovided case only pins that nothing throws, since what
+            // the guard prevents is a template package relative to the
+            // working directory of the JVM
+            assertNull(new DevOperation().templatesDirectory());
+            new DevOperation().cleanPrecompiledTemplates();
+            new DevOperation().templatesDirectory(new File(work_directory, "absent")).cleanPrecompiledTemplates();
+            new DevOperation().templatesDirectory(work_directory).cleanPrecompiledTemplates();
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    void testFromProjectTakesTheTemplatesDirectoryOfTheProject()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var project = new WebProject() {
+                {
+                    workDirectory = work_directory;
+                    pkg = "test.pkg";
+                    name = "test";
+                    mainClass = "test.pkg.AppSite";
+                    version = version(0, 0, 1);
+                }
+
+                public List<String> arguments() {
+                    return new ArrayList<>();
+                }
+            };
+
+            assertEquals(project.buildTemplatesDirectory(),
+                new DevOperation().fromProject(project).templatesDirectory());
+
+            // a directory that the build file provides is kept
+            var provided = new File(work_directory, "provided");
+            assertEquals(provided,
+                new DevOperation().templatesDirectory(provided).fromProject(project).templatesDirectory());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void testThePrecompiledTemplatesThatCantBeRemovedAreReported()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var templates = new File(work_directory, "main");
+            var template = precompiledTemplate(templates, "html", "hello");
+            var type = template.getParentFile();
+            // a folder that can't be written to keeps the class inside it,
+            // except for root, which removes it anyway
+            assumeFalse("root".equals(System.getProperty("user.name")));
+            assertTrue(type.setWritable(false));
+
+            var out = new ByteArrayOutputStream();
+            var err = new ByteArrayOutputStream();
+            var original_out = System.out;
+            var original_err = System.err;
+            try {
+                System.setOut(new PrintStream(out));
+                System.setErr(new PrintStream(err));
+                new DevOperation().verbose(true).templatesDirectory(templates).cleanPrecompiledTemplates();
+            } finally {
+                System.setOut(original_out);
+                System.setErr(original_err);
+                type.setWritable(true);
+            }
+
+            assertTrue(template.isFile(), "the removal really didn't happen");
+            assertTrue(err.toString().contains("Couldn't remove the precompiled templates in '" + type.getAbsolutePath() + "'."), err.toString());
+            assertFalse(out.toString().contains("Removed"), "nothing was removed, so nothing says it was");
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    private static File precompiledTemplate(File templates, String type, String name)
+    throws Exception {
+        var template = new File(templates, "rife/template/" + type + "/" + name + ".class");
+        template.getParentFile().mkdirs();
+        FileUtils.writeString("", template);
+        return template;
     }
 }

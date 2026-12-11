@@ -28,6 +28,12 @@ import java.util.jar.JarFile;
  * <p>
  * A class path or module path among the java options is added to the one that
  * this operation starts the application with, instead of replacing it.
+ * <p>
+ * The precompiled templates are removed before every compilation. A
+ * precompiled template is only compiled again when the file it was made from
+ * is newer, so one that was made in another copy or location of the project
+ * hides every edit to that template. The jar, uberjar and war commands
+ * precompile them again, a custom packaging command has to do that itself.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  * @since 3.1.0
@@ -54,6 +60,7 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
     protected Supplier<CompileOperation> compileOperation_ = null;
     protected String debugPort_ = null;
     protected File triggerFile_ = null;
+    protected File templatesDirectory_ = null;
 
     /**
      * Part of the {@link #execute} operation, constructs the command list
@@ -170,8 +177,12 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
     }
 
     // the errors of a failed compilation are already printed
-    private void compile(boolean required)
+    void compile(boolean required)
     throws IOException, ExitStatusException {
+        // ahead of the return below, so that a project that compiles its
+        // sources another way has its precompiled templates removed too
+        cleanPrecompiledTemplates();
+
         if (null == compileOperation_) {
             return;
         }
@@ -187,6 +198,43 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
             }
             if (!silent()) {
                 System.err.println("The compilation failed, the application isn't restarted until the sources compile again.");
+            }
+        }
+    }
+
+    // a precompiled template class records the file it was made from and is
+    // only compiled again when that file is newer, so one made in another copy
+    // or location of the project hides every edit here: the file it records is
+    // another one or is gone, and nothing done here is newer than what it
+    // recorded. Every type that is there is removed rather than the ones this
+    // build precompiles, since a copied directory brings the types of the
+    // project it came from, and a type can be dropped from the build file
+    // while its classes stay
+    void cleanPrecompiledTemplates() {
+        if (templatesDirectory_ == null) {
+            return;
+        }
+
+        var types = new File(new File(templatesDirectory_, "rife"), "template").listFiles(File::isDirectory);
+        if (types == null) {
+            return;
+        }
+
+        for (var type : types) {
+            try {
+                FileUtils.deleteDirectory(type);
+            } catch (FileUtilsErrorException ignore) {
+                // the folder was listed a moment ago
+            }
+
+            // a removal reports nothing at all, and a folder that can't be
+            // written to keeps the classes that hide the edits
+            if (type.exists()) {
+                if (!silent()) {
+                    System.err.println("Couldn't remove the precompiled templates in '" + type.getAbsolutePath() + "'.");
+                }
+            } else if (verbose()) {
+                System.out.println("Removed the precompiled templates in '" + type.getAbsolutePath() + "'");
             }
         }
     }
@@ -279,8 +327,9 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
     /**
      * Configures a dev operation from a {@link BaseProject}.
      * <p>
-     * A compile operation and a trigger file that were already provided are
-     * kept, so that a build file can configure both before the command runs.
+     * A compile operation, a trigger file and a templates directory that were
+     * already provided are kept, so that a build file can configure them
+     * before the command runs.
      *
      * @param project the project to configure the dev operation from
      * @since 3.1.0
@@ -295,6 +344,9 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
             .sourceDirectories(List.of(project.srcMainJavaDirectory()));
         if (triggerFile_ == null) {
             operation.triggerFile(new File(project.buildDirectory(), TRIGGER_FILE_NAME));
+        }
+        if (templatesDirectory_ == null) {
+            operation.templatesDirectory(project.buildTemplatesDirectory());
         }
         if (compileOperation_ == null) {
             operation.compileOperation(() -> new CompileOperation() {
@@ -467,6 +519,33 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
      */
     public File triggerFile() {
         return triggerFile_;
+    }
+
+    /**
+     * Provides the directory that the templates of the project are precompiled
+     * into, whose precompiled templates are removed before every compilation.
+     *
+     * @param directory the build directory of the templates; {@code null}
+     *                  leaves it unprovided, and {@link #fromProject} then
+     *                  provides the default
+     * @return this operation instance
+     * @since 3.1.0
+     */
+    public DevOperation templatesDirectory(File directory) {
+        templatesDirectory_ = directory;
+        return this;
+    }
+
+    /**
+     * Retrieves the directory that the templates of the project are
+     * precompiled into.
+     *
+     * @return the build directory of the templates; or {@code null} when none
+     * is provided
+     * @since 3.1.0
+     */
+    public File templatesDirectory() {
+        return templatesDirectory_;
     }
 
     /**
