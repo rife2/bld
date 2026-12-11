@@ -7,6 +7,7 @@ package rife.bld.operations;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -34,6 +35,24 @@ public class TestInstrumentOperation {
         assertEquals(2, operation.classpath().size());
         assertEquals(2, operation.sourceDirectories().size());
         assertEquals(destination, operation.destinationDirectory());
+    }
+
+    @Test
+    void testProcessCommandListCollectsTheClasspathOfTheJavaOptions() {
+        var operation = new InstrumentOperation()
+            .javaOptions(List.of("-Xmx1g", "-cp", "extra.jar", "--module-path=modules"))
+            .classpath("cp1", "cp2")
+            .sourceDirectories(new File("classes"))
+            .destinationDirectory(new File("instrumented"));
+
+        var command = operation.executeConstructProcessCommandList();
+        // this operation passes no module path of its own, so an option that
+        // sets one is left where it is
+        assertEquals(List.of("java", "-Xmx1g", "--module-path=modules",
+                "-cp", "cp1" + File.pathSeparator + "cp2" + File.pathSeparator + "extra.jar",
+                InstrumentOperation.DEPLOYER_CLASS, "-verbose", "-d",
+                new File("instrumented").getAbsolutePath(), new File("classes").getAbsolutePath()),
+            command);
     }
 
     @Test

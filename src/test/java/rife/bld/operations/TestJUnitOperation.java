@@ -139,6 +139,51 @@ public class TestJUnitOperation {
     }
 
     @Test
+    void testProcessCommandListCollectsTheClasspathOfTheJavaOptions() {
+        var operation = new JUnitOperation()
+            .javaOptions(List.of("-Xmx1g", "-classpath", "extra.jar", "--module-path=modules"))
+            .classpath(List.of("classes", "lib.jar"))
+            .mainClass("com.example.Main")
+            .testToolOptions("--details=none");
+
+        // this operation passes no module path of its own, so an option that
+        // sets one is left where it is
+        assertEquals(List.of("java", "-Xmx1g", "--module-path=modules",
+                "-cp", "classes" + File.pathSeparator + "lib.jar" + File.pathSeparator + "extra.jar",
+                "com.example.Main", "execute", "--details=none"),
+            operation.executeConstructProcessCommandList());
+    }
+
+    @Test
+    void testProcessCommandListPassesNoModulePath() {
+        // the console launcher runs the tests from the class path, so the test
+        // module path that fromProject configures isn't passed on
+        var operation = new JUnitOperation()
+            .classpath(List.of("classes"))
+            .modulePath(List.of("modules"))
+            .mainClass("com.example.Main");
+
+        assertEquals(List.of("java", "-cp", "classes", "com.example.Main", "execute"),
+            operation.executeConstructProcessCommandList());
+    }
+
+    @Test
+    void testProcessCommandListSniffsTheJUnitVersionOfTheJavaOptions() {
+        // the console launcher of 1.9 and earlier takes no execute command, and
+        // the jar that says which syntax it is can come in through the java
+        // options just as well as through the classpath of the operation
+        var operation = new JUnitOperation()
+            .javaOptions(List.of("-cp", "lib/junit-platform-console-standalone-1.9.3.jar"))
+            .classpath(List.of("classes"))
+            .mainClass("com.example.Main");
+
+        assertEquals(List.of("java",
+                "-cp", "classes" + File.pathSeparator + "lib/junit-platform-console-standalone-1.9.3.jar",
+                "com.example.Main"),
+            operation.executeConstructProcessCommandList());
+    }
+
+    @Test
     void testExecute()
     throws Exception {
         var tmp = Files.createTempDirectory("test").toFile();

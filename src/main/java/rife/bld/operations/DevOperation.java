@@ -25,6 +25,9 @@ import java.util.jar.JarFile;
  * Runs a RIFE2 web application through its reloader and recompiles the main
  * sources whenever they change, so that the application restarts and the
  * browser reloads while developing.
+ * <p>
+ * A class path or module path among the java options is added to the one that
+ * this operation starts the application with, instead of replacing it.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  * @since 3.1.0
@@ -61,24 +64,29 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
     protected List<String> executeConstructProcessCommandList() {
         var args = new ArrayList<String>();
         args.add(javaTool());
-        args.addAll(javaOptions());
+        var java_options = new ArrayList<>(javaOptions());
+        var class_path = ToolOptionPaths.collectClassPath(java_options, classpath());
+        var module_path = ToolOptionPaths.collectModulePath(java_options, modulePath());
+        args.addAll(java_options);
 
+        if (!class_path.isEmpty()) {
+            args.add(ToolOptionPaths.OPTION_CP);
+            args.add(class_path);
+        }
+
+        if (!module_path.isEmpty()) {
+            args.add(ToolOptionPaths.OPTION_P);
+            args.add(module_path);
+        }
+
+        // these come after the java options, so that they win over a
+        // property of the same name that those options set
         if (debugPort_ != null) {
             args.add("-D" + RELOAD_DEBUG_PROPERTY + (debugPort_.isEmpty() ? "" : "=" + debugPort_));
         }
 
         if (usesTriggerFile()) {
             args.add("-D" + RELOAD_TRIGGER_PROPERTY + "=" + triggerFile_.getAbsolutePath());
-        }
-
-        if (!classpath().isEmpty()) {
-            args.add("-cp");
-            args.add(FileUtils.joinPaths(classpath()));
-        }
-
-        if (!modulePath().isEmpty()) {
-            args.add("-p");
-            args.add(FileUtils.joinPaths(modulePath()));
         }
 
         args.add(RELOADER_CLASS);
@@ -241,9 +249,11 @@ public class DevOperation extends AbstractProcessOperation<DevOperation> {
     }
 
     // the reloader is launched as a classpath main class, so one that is only
-    // on the module path can't be found at all
+    // on the module path can't be found at all. The class path is the one that
+    // the java options add to, the same as the application is launched with
     boolean reloaderAvailable() {
-        return reloaderAvailable(classpath());
+        var class_path = ToolOptionPaths.collectClassPath(new ArrayList<>(javaOptions()), classpath());
+        return reloaderAvailable(Arrays.asList(class_path.split(File.pathSeparator)));
     }
 
     static boolean reloaderAvailable(List<String> paths) {

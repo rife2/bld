@@ -91,7 +91,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions modulePathStrings(List<String> paths) {
-        add("--module-path");
+        add(ToolOptionPaths.OPTION_MODULE_PATH);
         add(FileUtils.joinPaths(paths));
         return this;
     }

@@ -129,6 +129,21 @@ public class TestRunOperation {
     }
 
     @Test
+    void testProcessCommandListCollectsThePathsOfTheJavaOptions() {
+        var operation = new RunOperation()
+            .javaOptions(List.of("-Xmx1g", "-cp", "extra.jar", "--module-path=extra-modules"))
+            .classpath(List.of("classes", "lib.jar"))
+            .modulePath(List.of("modules"))
+            .mainClass("com.example.Main");
+
+        assertEquals(List.of("java", "-Xmx1g",
+                "-cp", "classes" + File.pathSeparator + "lib.jar" + File.pathSeparator + "extra.jar",
+                "-p", "modules" + File.pathSeparator + "extra-modules",
+                "com.example.Main"),
+            operation.executeConstructProcessCommandList());
+    }
+
+    @Test
     void testExecute()
     throws Exception {
         var tmp = Files.createTempDirectory("test").toFile();

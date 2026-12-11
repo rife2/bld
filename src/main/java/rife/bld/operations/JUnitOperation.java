@@ -5,7 +5,6 @@
 package rife.bld.operations;
 
 import rife.bld.BaseProject;
-import rife.tools.FileUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +16,11 @@ import java.util.regex.Pattern;
  * If no JUnit options are specified, the {@link JUnitOptions#defaultOptions()}
  * are used. To tweak the default options, manually add them with this method
  * and use the other desired options.
+ * <p>
+ * This operation passes no module path of its own, so an option that sets one
+ * is left as it is and only a class path among the java options is added to the
+ * one it runs the tests with. A module path that the project configures isn't
+ * passed on, since the console launcher runs the tests from the class path.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  * @since 1.5.20
@@ -37,17 +41,20 @@ public class JUnitOperation extends TestOperation<JUnitOperation, JUnitOptions> 
 
         var args = new ArrayList<String>();
         args.add(javaTool());
-        args.addAll(javaOptions());
-        args.add("-cp");
-        var classpath = FileUtils.joinPaths(classpath());
-        args.add(classpath);
+        var java_options = new ArrayList<>(javaOptions());
+        var class_path = ToolOptionPaths.collectClassPath(java_options, classpath());
+        args.addAll(java_options);
+        // the class path is passed along even when it is empty, so that the
+        // launcher doesn't fall back to the working directory
+        args.add(ToolOptionPaths.OPTION_CP);
+        args.add(class_path);
         args.add(mainClass());
         // the JUnit console launcher syntax changed in v1.10.x,
         // this logic defaults to the new syntax but if it finds an older
         // JUnit jar in the classpath, uses the old syntax
         var junit_version_1_10_and_later = true;
         var junit_version_pattern = Pattern.compile("junit-platform-console-standalone-(\\d+)\\.(\\d+)\\.");
-        var junit_version_matcher = junit_version_pattern.matcher(classpath);
+        var junit_version_matcher = junit_version_pattern.matcher(class_path);
         if (junit_version_matcher.find() &&
             (Integer.parseInt(junit_version_matcher.group(1)) < 1 ||
              (Integer.parseInt(junit_version_matcher.group(1)) == 1 &&

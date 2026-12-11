@@ -5,7 +5,6 @@
 package rife.bld.operations;
 
 import rife.bld.BaseProject;
-import rife.tools.FileUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -13,6 +12,9 @@ import java.util.List;
 
 /**
  * Runs a Java application.
+ * <p>
+ * A class path or module path among the java options is added to the one that
+ * this operation starts the application with, instead of replacing it.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  * @since 1.5
@@ -30,16 +32,19 @@ public class RunOperation extends AbstractProcessOperation<RunOperation> {
     protected List<String> executeConstructProcessCommandList() {
         var args = new ArrayList<String>();
         args.add(javaTool());
-        args.addAll(javaOptions());
+        var java_options = new ArrayList<>(javaOptions());
+        var class_path = ToolOptionPaths.collectClassPath(java_options, classpath());
+        var module_path = ToolOptionPaths.collectModulePath(java_options, modulePath());
+        args.addAll(java_options);
 
-        if (!classpath().isEmpty()) {
-            args.add("-cp");
-            args.add(FileUtils.joinPaths(classpath()));
+        if (!class_path.isEmpty()) {
+            args.add(ToolOptionPaths.OPTION_CP);
+            args.add(class_path);
         }
 
-        if (!modulePath().isEmpty()) {
-            args.add("-p");
-            args.add(FileUtils.joinPaths(modulePath()));
+        if (!module_path.isEmpty()) {
+            args.add(ToolOptionPaths.OPTION_P);
+            args.add(module_path);
         }
 
         if (module() != null && !module().isEmpty()) {

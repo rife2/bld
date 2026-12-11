@@ -50,6 +50,32 @@ public class TestDevOperation {
     }
 
     @Test
+    void testCommandListCollectsThePathsOfTheJavaOptions()
+    throws Exception {
+        var work_directory = Files.createTempDirectory("test").toFile();
+        try {
+            var trigger = new File(work_directory, DevOperation.TRIGGER_FILE_NAME);
+            var operation = new DevOperation()
+                .workDirectory(work_directory)
+                .javaOptions(List.of("-Xmx1g", "-classpath", "extra.jar", "--module-path=extra-modules"))
+                .classpath(List.of("classes"))
+                .modulePath(List.of("modules"))
+                .mainClass("com.example.AppSite")
+                .triggerFile(trigger);
+            operation.compileOperation(CompileOperation::new);
+
+            assertEquals(List.of("java", "-Xmx1g",
+                    "-cp", "classes" + File.pathSeparator + "extra.jar",
+                    "-p", "modules" + File.pathSeparator + "extra-modules",
+                    "-D" + DevOperation.RELOAD_TRIGGER_PROPERTY + "=" + trigger.getAbsolutePath(),
+                    DevOperation.RELOADER_CLASS, "com.example.AppSite"),
+                operation.executeConstructProcessCommandList());
+        } finally {
+            FileUtils.deleteDirectory(work_directory);
+        }
+    }
+
+    @Test
     void testCommandList()
     throws Exception {
         var work_directory = Files.createTempDirectory("test").toFile();
@@ -168,6 +194,14 @@ public class TestDevOperation {
             // the reloader is launched as a classpath main class, so one that
             // is only on the module path can't be found at all
             assertFalse(new DevOperation().classpath(List.of(other.getAbsolutePath())).modulePath(List.of(jar.getAbsolutePath())).reloaderAvailable());
+            // the application is launched with the class path of the java
+            // options too, so the reloader counts wherever it is on it
+            assertTrue(new DevOperation().javaOptions(List.of("-cp", jar.getAbsolutePath())).reloaderAvailable());
+            assertFalse(new DevOperation().javaOptions(List.of("-cp", other.getAbsolutePath())).reloaderAvailable());
+            assertTrue(new DevOperation()
+                .classpath(List.of(other.getAbsolutePath()))
+                .javaOptions(List.of("-cp", jar.getAbsolutePath()))
+                .reloaderAvailable());
         } finally {
             FileUtils.deleteDirectory(work_directory);
         }

@@ -5,7 +5,6 @@
 package rife.bld.operations;
 
 import rife.bld.BaseProject;
-import rife.tools.FileUtils;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -26,6 +25,9 @@ import java.util.List;
  * <p>Ahead-of-time instrumented classes make the agent unnecessary at run
  * time and are the way to use these capabilities inside a GraalVM native
  * image.
+ * <p>This operation passes no module path of its own, so an option that sets
+ * one is left as it is and only a class path among the java options is added
+ * to the one it instruments with. The deployer runs from the class path.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  * @since 3.0.0
@@ -45,11 +47,13 @@ public class InstrumentOperation extends AbstractProcessOperation<InstrumentOper
     protected List<String> executeConstructProcessCommandList() {
         var args = new ArrayList<String>();
         args.add(javaTool());
-        args.addAll(javaOptions());
+        var java_options = new ArrayList<>(javaOptions());
+        var class_path = ToolOptionPaths.collectClassPath(java_options, classpath());
+        args.addAll(java_options);
 
-        if (!classpath().isEmpty()) {
-            args.add("-cp");
-            args.add(FileUtils.joinPaths(classpath()));
+        if (!class_path.isEmpty()) {
+            args.add(ToolOptionPaths.OPTION_CP);
+            args.add(class_path);
         }
 
         args.add(DEPLOYER_CLASS);
