@@ -13,9 +13,10 @@ import java.util.List;
  * into a single option.
  * <p>
  * The java launcher, javac and javadoc all take the last of the options that
- * set the same path, so a path among the options that are configured replaces
- * the path that an operation provides instead of adding to it. Collecting the
- * paths adds them to it, in the order in which they occur.
+ * set the same path, so passing a configured path and the one that an
+ * operation provides as two options loses whichever of them comes first.
+ * Collecting them puts both on a single option, in the order in which they
+ * occur.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  * @since 3.1.0
