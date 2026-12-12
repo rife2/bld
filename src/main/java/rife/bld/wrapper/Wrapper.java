@@ -928,8 +928,16 @@ public class Wrapper {
         });
     }
 
-    static final int DOWNLOAD_ATTEMPTS = 3;
+    static final int DOWNLOAD_ATTEMPTS = 5;
     static final long DOWNLOAD_RETRY_DELAY_MS = 2000L;
+
+    // a repository answers 429 to a whole matrix of builds that start at once,
+    // and the waits have to outlast that burst, so each one is twice the one
+    // before it. The shift is capped because shifting a long by 64 comes out
+    // as no wait at all
+    static long retryDelay(long delayMs, int attempt) {
+        return delayMs * (1L << Math.min(attempt - 1, 10));
+    }
 
     interface IoAction<T> {
         T execute() throws IOException;
@@ -952,9 +960,10 @@ public class Wrapper {
                 if (attempt >= attempts) {
                     throw e;
                 }
-                System.err.println("Download issue (" + e.getMessage() + "), retrying ...");
+                var delay = retryDelay(delayMs, attempt);
+                System.err.println("Download issue (" + e.getMessage() + "), retrying in " + delay + "ms ...");
                 try {
-                    Thread.sleep(delayMs * attempt);
+                    Thread.sleep(delay);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw e;
