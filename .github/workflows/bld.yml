@@ -140,6 +140,12 @@ jobs:
           path: lib
           key: ${{ runner.os }}-bld-java${{ matrix.java-version }}-lib
 
+      - name: Cache the bld distribution
+        uses: actions/cache@v6
+        with:
+          path: ~/.bld/dist
+          key: ${{ runner.os }}-bld-dist-${{ hashFiles('lib/bld/bld-wrapper.properties') }}
+
       - name: Compile source
         run: ${{ matrix.bld-cmd }} clean compile
 

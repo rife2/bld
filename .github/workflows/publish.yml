@@ -31,6 +31,12 @@ jobs:
           distribution: "temurin"
           java-version: 17
 
+      - name: Cache the bld distribution
+        uses: actions/cache@v6
+        with:
+          path: ~/.bld/dist
+          key: ${{ runner.os }}-bld-dist-${{ hashFiles('lib/bld/bld-wrapper.properties') }}
+
       - name: Download dependencies
         run: ./bld download
 
