@@ -1018,7 +1018,7 @@ public class PublishOperation extends AbstractOperation<PublishOperation> {
      * This is a modifiable list that can be retrieved and changed.
      *
      * @return the repositories where the artifacts will be published
-     * @since 1.51.8
+     * @since 1.5.18
      */
     public List<Repository> repositories() {
         return repositories_;

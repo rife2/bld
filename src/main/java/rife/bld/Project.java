@@ -224,7 +224,7 @@ public class Project extends BaseProject {
     /**
      * Standard publish-local command, transfers artifacts to the local maven repository.
      *
-     * @since 17
+     * @since 1.7
      */
     @BuildCommand(value = "publish-local" ,help = PublishLocalHelp.class)
     public void publishLocal()
