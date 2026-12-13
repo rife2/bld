@@ -37,6 +37,12 @@ jobs:
           path: ~/.bld/dist
           key: ${{ runner.os }}-bld-dist-${{ hashFiles('lib/bld/bld-wrapper.properties') }}
 
+      - name: Cache the bld extensions
+        uses: actions/cache@v6
+        with:
+          path: lib/bld
+          key: ${{ runner.os }}-bld-extensions-${{ hashFiles('lib/bld/bld-wrapper.properties') }}
+
       - name: Download dependencies
         run: ./bld download
 
