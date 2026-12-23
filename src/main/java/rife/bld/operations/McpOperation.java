@@ -13,8 +13,16 @@ import rife.json.Json;
 import rife.json.JsonArray;
 import rife.json.JsonObject;
 import rife.json.JsonParseException;
+import rife.mcp.McpCall;
+import rife.mcp.McpException;
+import rife.mcp.McpLogLevel;
+import rife.mcp.McpResource;
+import rife.mcp.McpResourceReader;
+import rife.mcp.McpResult;
+import rife.mcp.McpServer;
+import rife.mcp.McpStdio;
+import rife.mcp.McpTool;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
@@ -22,7 +30,6 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.PrintStream;
-import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -36,8 +43,8 @@ import java.util.concurrent.TimeUnit;
  * Serves the build commands of a project as tools over the Model Context
  * Protocol (MCP), so that AI agents can drive the build.
  * <p>
- * The server communicates over standard input and output with
- * newline-delimited JSON-RPC messages, following the MCP stdio transport.
+ * The server communicates over standard input and output, through
+ * {@link McpStdio}.
  * The build commands are exposed as MCP tools, apart from the {@code mcp}
  * command itself and any others a build excludes. Invoking a tool executes
  * the corresponding command as a separate build process and returns its
@@ -52,25 +59,6 @@ import java.util.concurrent.TimeUnit;
  * @since 3.0.0
  */
 public class McpOperation extends AbstractOperation<McpOperation> {
-    /**
-     * The most recent MCP protocol version that the server implements.
-     *
-     * @since 3.0.0
-     */
-    public static final String PROTOCOL_VERSION = "2025-06-18";
-
-    // only the batch-free revision is advertised, the 2024-11-05 and
-    // 2025-03-26 revisions mandate receiving JSON-RPC batches, which this
-    // server doesn't implement, batching was removed in 2025-06-18
-    private static final List<String> SUPPORTED_PROTOCOL_VERSIONS = List.of(PROTOCOL_VERSION);
-
-    private static final int ERROR_PARSE = -32700;
-    private static final int ERROR_INVALID_REQUEST = -32600;
-    private static final int ERROR_METHOD_NOT_FOUND = -32601;
-    private static final int ERROR_INVALID_PARAMS = -32602;
-    private static final int ERROR_INTERNAL = -32603;
-    private static final int ERROR_RESOURCE_NOT_FOUND = -32002;
-
     /**
      * The URI of the resource that describes the project identification and layout.
      *
@@ -92,11 +80,6 @@ public class McpOperation extends AbstractOperation<McpOperation> {
      */
     public static final String RESOURCE_DEPENDENCY_TREE = "bld://dependency-tree";
 
-    // the RFC 5424 syslog severities that MCP logging uses, from the least
-    // to the most severe, the streamed build output is sent at info
-    private static final List<String> LOG_LEVELS = List.of(
-        "debug", "info", "notice", "warning", "error", "critical", "alert", "emergency");
-
     /**
      * The command argument that registers the MCP server with a client
      * instead of starting it.
@@ -116,31 +99,14 @@ public class McpOperation extends AbstractOperation<McpOperation> {
     private String instructions_ = null;
     private String installTarget_ = null;
     private boolean installPrint_ = false;
-    private boolean initialized_ = false;
     private int toolCallTimeout_ = 0;
     private int outputLimit_ = 1_000_000;
     private final Set<String> excludedCommands_ = new LinkedHashSet<>(List.of("mcp"));
     private final Set<String> confirmationCommands_ = new LinkedHashSet<>(List.of("publish"));
     private final Set<Process> activeProcesses_ = ConcurrentHashMap.newKeySet();
-    // the writer of the running server loop, log notifications from the
-    // output reader threads are interleaved with the responses through it
-    private volatile PrintWriter notificationWriter_ = null;
-    private volatile String logLevel_ = "info";
-    private final Object writeLock_ = new Object();
 
-    private static final class ResourceNotFoundException extends RuntimeException {
-        ResourceNotFoundException(String uri) {
-            super("Resource not found: " + uri);
-        }
-    }
-
-    // signals a client error in the request parameters, distinct from an
-    // internal server failure, so that the two are classified differently
-    private static final class InvalidParamsException extends RuntimeException {
-        InvalidParamsException(String message) {
-            super(message);
-        }
-    }
+    private static final long PROGRESS_INTERVAL = 250;
+    private static final int PROGRESS_LENGTH = 200;
 
     /**
      * Performs the MCP operation, serving requests from standard input
@@ -163,10 +129,6 @@ public class McpOperation extends AbstractOperation<McpOperation> {
         }
 
         var previous_output = System.out;
-        var reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        // the protocol messages are written to the real standard output
-        // descriptor, even when System.out was redirected during startup
-        var writer = new PrintWriter(new FileOutputStream(FileDescriptor.out), false, StandardCharsets.UTF_8);
         // a terminated server never leaves tool call processes behind
         var cleanup = new Thread(() -> {
             for (var process : activeProcesses_) {
@@ -178,7 +140,9 @@ public class McpOperation extends AbstractOperation<McpOperation> {
         // standard output only carries the protocol messages
         System.setOut(new PrintStream(OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8));
         try {
-            executeServerLoop(reader, writer);
+            // the protocol messages are written to the real standard output
+            // descriptor, even when System.out was redirected during startup
+            new McpStdio(createServer()).serve(System.in, new FileOutputStream(FileDescriptor.out));
         } finally {
             for (var process : activeProcesses_) {
                 destroyProcessTree(process);
@@ -193,74 +157,150 @@ public class McpOperation extends AbstractOperation<McpOperation> {
     }
 
     /**
-     * Part of the {@link #execute} operation, reads newline-delimited
-     * JSON-RPC messages from the reader and writes the responses to the
-     * writer until the input ends.
+     * Part of the {@link #execute} operation, creates the server with the
+     * build commands as tools and the project resources.
      *
-     * @param reader the reader to read the protocol messages from
-     * @param writer the writer to write the protocol responses to
-     * @throws IOException when an error occurred while reading or writing
-     * @since 3.0.0
+     * @return the server
+     * @since 3.1.0
      */
-    protected void executeServerLoop(BufferedReader reader, PrintWriter writer)
-    throws IOException {
-        // the writer is shared with the output streaming of tool calls
-        // while the loop runs
-        notificationWriter_ = writer;
-        try {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.isBlank()) {
-                    continue;
-                }
-                var response = processMessage(line);
-                if (response != null) {
-                    writeProtocolMessage(writer, response);
-                }
+    protected McpServer createServer() {
+        var server = new McpServer("bld", BldVersion.getVersion())
+            .title(serverTitle_)
+            .instructions(instructions_ == null ? defaultInstructions() : instructions_)
+            // the build process is the authority on the commands that exist,
+            // the ones that were added to the build sources are callable
+            // even before the listing refreshes
+            .unlistedTools(name -> isExcluded(name) ? null : createTool(name));
+        for (var command : executor_.buildCommands().entrySet()) {
+            if (excludedCommands_.contains(command.getKey())) {
+                continue;
             }
-        } finally {
-            notificationWriter_ = null;
+            McpTool tool;
+            try {
+                tool = createTool(command.getKey());
+            } catch (IllegalArgumentException e) {
+                // the name has characters that a tool can't have
+                continue;
+            }
+            var help = command.getValue().getHelp();
+            var summary = help.getSummary();
+            var details = help.getDescription(command.getKey());
+            var description = summary;
+            if (details != null && !details.isBlank()) {
+                description = summary == null || summary.isBlank() ? details : summary + "\n\n" + details;
+            }
+            if (confirmationCommands_.contains(command.getKey())) {
+                description = description + "\n\nThis command has significant external effects, " +
+                              "obtain explicit human confirmation before calling it.";
+                tool.destructive(true).openWorld(true);
+            }
+            if (serverTitle_ != null) {
+                // the title distinguishes the same commands of multiple
+                // projects in human-facing tool listings
+                tool.title(command.getKey() + " (" + serverTitle_ + ")");
+            }
+            server.tool(tool.description(description));
         }
+        if (project_ != null) {
+            server
+                .resource(createResource(RESOURCE_PROJECT, "project", "application/json",
+                    "The identification and directory layout of the project, values that aren't configured are omitted",
+                    call -> readProjectResource()))
+                .resource(createResource(RESOURCE_DEPENDENCIES, "dependencies", "application/json",
+                    "The declared dependencies and BOMs of the project, per scope",
+                    call -> readDependenciesResource()))
+                .resource(createResource(RESOURCE_DEPENDENCY_TREE, "dependency-tree", "text/plain",
+                    "The transitive dependency tree of the project",
+                    this::readDependencyTreeResource));
+        }
+        return server;
     }
 
-    // responses and log notifications are written as complete lines under
-    // a shared lock, so that concurrent streaming can never interleave
-    // inside a message
-    private void writeProtocolMessage(PrintWriter writer, String message) {
-        synchronized (writeLock_) {
-            writer.print(message);
-            writer.print('\n');
-            writer.flush();
-        }
+    private McpTool createTool(String command) {
+        return new McpTool(command)
+            .input(new JsonObject()
+                .set("type", "object")
+                .set("additionalProperties", false)
+                .object("properties", p -> p
+                    .object("arguments", a -> a
+                        .set("type", "array")
+                        .object("items", i -> i.set("type", "string"))
+                        .set("description", "The command line arguments to pass to the build command"))))
+            .output(toolOutputSchema())
+            .handler(call -> {
+                var arguments = new ArrayList<String>();
+                if (call.arguments().get("arguments") instanceof JsonArray list) {
+                    list.forEach(argument -> arguments.add((String) argument));
+                }
+                return executeToolCall(call, command, arguments);
+            });
+    }
+
+    private static McpResource createResource(String uri, String name, String mimeType, String description, McpResourceReader reader) {
+        return new McpResource(uri, name)
+            .mimeType(mimeType)
+            .description(description)
+            .reader(reader);
+    }
+
+    // the exclusions are checked against the command that the name would
+    // actually resolve to, so that aliases, prefixes and fuzzy matches can't
+    // reach excluded commands either
+    private boolean isExcluded(String name) {
+        var resolved = executor_.resolveCommand(name);
+        return excludedCommands_.contains(name) ||
+               (resolved != null && excludedCommands_.contains(resolved));
     }
 
     /**
-     * Part of the {@link #execute} operation, sends the console output of
-     * a running tool call as an MCP log message notification.
+     * Part of the {@link #execute} operation, sends a part of the console
+     * output of a running tool call to the client, as an MCP log message at
+     * the {@code info} level with the command name as the logger.
      * <p>
-     * The output is sent at the {@code info} level with the command name
-     * as the logger, when the client set a more severe minimum level with
-     * {@code logging/setLevel} the output isn't streamed. Nothing is sent
-     * when no server loop is running.
+     * Nothing is sent when the client didn't ask for these messages.
      *
-     * @param command the name of the build command that produced the output
-     * @param data    the chunk of console output to send
-     * @since 3.0.0
+     * @param call   the running tool call
+     * @param output the part of the console output to send
+     * @since 3.1.0
      */
-    protected void sendToolCallOutput(String command, String data) {
-        var writer = notificationWriter_;
-        if (writer == null || LOG_LEVELS.indexOf(logLevel_) > LOG_LEVELS.indexOf("info")) {
-            return;
+    protected void sendToolCallOutput(McpCall call, String output) {
+        call.log(McpLogLevel.INFO, call.name(), output);
+    }
+
+    // Sends the last line of the output now and then as the progress of a
+    // call, which more clients show than its log messages. The count of the
+    // lines is the progress, since a build doesn't know how much is left.
+    private static class OutputProgress {
+        private final McpCall call_;
+        private final StringBuilder line_ = new StringBuilder();
+        private String last_ = null;
+        private long count_ = 0;
+        private long sent_ = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(PROGRESS_INTERVAL);
+
+        OutputProgress(McpCall call) {
+            call_ = call;
         }
-        var notification = new JsonObject()
-            .set("jsonrpc", "2.0")
-            .set("method", "notifications/message")
-            .object("params", p -> p
-                .set("level", "info")
-                .set("logger", command)
-                .set("data", data))
-            .toString();
-        writeProtocolMessage(writer, notification);
+
+        void append(char[] buffer, int length) {
+            for (var i = 0; i < length; ++i) {
+                var c = buffer[i];
+                if (c == '\n' || c == '\r') {
+                    if (!line_.toString().isBlank()) {
+                        last_ = line_.toString();
+                        count_ += 1;
+                    }
+                    line_.setLength(0);
+                } else if (line_.length() < PROGRESS_LENGTH) {
+                    line_.append(c);
+                }
+            }
+            var now = System.nanoTime();
+            if (last_ != null && now - sent_ >= TimeUnit.MILLISECONDS.toNanos(PROGRESS_INTERVAL)) {
+                call_.progress(count_, last_.strip());
+                last_ = null;
+                sent_ = now;
+            }
+        }
     }
 
     /**
@@ -353,190 +393,6 @@ public class McpOperation extends AbstractOperation<McpOperation> {
     }
 
     /**
-     * Part of the {@link #execute} operation, processes a single JSON-RPC
-     * message and returns the response.
-     *
-     * @param message the JSON-RPC message to process
-     * @return the JSON-RPC response; or {@code null} when the message is a
-     * notification that doesn't warrant one
-     * @since 3.0.0
-     */
-    protected String processMessage(String message) {
-        Object parsed;
-        try {
-            parsed = Json.parse(message);
-        } catch (JsonParseException e) {
-            return errorResponse(null, ERROR_PARSE, "Parse error");
-        }
-
-        // syntactically valid JSON that isn't a valid JSON-RPC request
-        // envelope is an invalid request, not a parse error
-        if (!(parsed instanceof JsonObject request)) {
-            return errorResponse(null, ERROR_INVALID_REQUEST, "Invalid request");
-        }
-        var id = request.get("id");
-        // a message that isn't a structurally valid request object is an
-        // invalid request, even without an id, its error uses a null id
-        // when the id is absent or itself invalid
-        if (!"2.0".equals(request.get("jsonrpc")) || !(request.get("method") instanceof String method)) {
-            return errorResponse(isValidId(id) ? id : null, ERROR_INVALID_REQUEST, "Invalid request");
-        }
-        // a valid request object without an id is a notification,
-        // notifications are never answered, not even for parameter errors,
-        // and request methods must never execute as a notification
-        if (!request.containsKey("id")) {
-            return null;
-        }
-        // an id has to be a string or an integer, an explicitly null or
-        // fractional id is invalid
-        if (!isValidId(id)) {
-            return errorResponse(null, ERROR_INVALID_REQUEST, "Invalid request");
-        }
-        // the params, when present, have to be a structured object, an
-        // explicit null is not the same as an omitted params
-        if (request.containsKey("params") && !(request.get("params") instanceof JsonObject)) {
-            return errorResponse(id, ERROR_INVALID_PARAMS, "Invalid params");
-        }
-        var params = (JsonObject) request.get("params");
-
-        // besides pings, requests are only served after initialization
-        if (!initialized_ && !"initialize".equals(method) && !"ping".equals(method)) {
-            return errorResponse(id, ERROR_INVALID_REQUEST, "Server not initialized");
-        }
-
-        JsonObject result;
-        try {
-            result = switch (method) {
-                case "initialize" -> processInitialize(params);
-                case "ping" -> new JsonObject();
-                case "tools/list" -> {
-                    validateCursor(params);
-                    yield processToolsList();
-                }
-                case "tools/call" -> processToolsCall(params);
-                case "resources/list" -> {
-                    validateCursor(params);
-                    yield processResourcesList();
-                }
-                case "resources/read" -> processResourcesRead(params);
-                case "logging/setLevel" -> processLoggingSetLevel(params);
-                default -> null;
-            };
-        } catch (InvalidParamsException e) {
-            // a client error in the request parameters
-            return errorResponse(id, ERROR_INVALID_PARAMS, e.getMessage() == null ? "Invalid params" : e.getMessage());
-        } catch (ResourceNotFoundException e) {
-            return errorResponse(id, ERROR_RESOURCE_NOT_FOUND, e.getMessage());
-        } catch (RuntimeException e) {
-            // any other failure, including internal exceptions raised while
-            // handling a valid request, is a server error, the server
-            // survives it instead of terminating the process
-            return errorResponse(id, ERROR_INTERNAL, e.getMessage() == null ? "Internal error" : e.getMessage());
-        }
-
-        if ("initialize".equals(method) && result != null) {
-            initialized_ = true;
-        }
-
-        if (result == null) {
-            return errorResponse(id, ERROR_METHOD_NOT_FOUND, "Method not found: " + method);
-        }
-        return new JsonObject()
-            .set("jsonrpc", "2.0")
-            .set("id", id)
-            .set("result", result)
-            .toString();
-    }
-
-    private static void validateCursor(JsonObject params) {
-        // MCP pagination cursors are strings, this server doesn't paginate
-        // but a malformed cursor is still an invalid parameter
-        if (params != null && params.containsKey("cursor") && !(params.get("cursor") instanceof String)) {
-            throw new InvalidParamsException("The cursor has to be a string");
-        }
-    }
-
-    private static boolean isValidId(Object id) {
-        if (id instanceof String) {
-            return true;
-        }
-        if (id instanceof Long) {
-            return true;
-        }
-        // JSON-RPC ids that are numbers have to be integers
-        if (id instanceof Double number) {
-            return number == Math.floor(number) && !number.isInfinite();
-        }
-        return false;
-    }
-
-    private static String errorResponse(Object id, int code, String message) {
-        return new JsonObject()
-            .set("jsonrpc", "2.0")
-            .set("id", id)
-            .object("error", e -> e
-                .set("code", code)
-                .set("message", message))
-            .toString();
-    }
-
-    /**
-     * Part of the {@link #execute} operation, handles the MCP
-     * initialization handshake.
-     *
-     * @param params the parameters of the initialize request
-     * @return the initialization result
-     * @since 3.0.0
-     */
-    protected JsonObject processInitialize(JsonObject params) {
-        if (params == null ||
-            !(params.get("protocolVersion") instanceof String requested_version) ||
-            !(params.get("capabilities") instanceof JsonObject) ||
-            !(params.get("clientInfo") instanceof JsonObject client_info) ||
-            !(client_info.get("name") instanceof String) ||
-            !(client_info.get("version") instanceof String)) {
-            throw new InvalidParamsException("Invalid initialize params");
-        }
-        var version = SUPPORTED_PROTOCOL_VERSIONS.contains(requested_version) ? requested_version : PROTOCOL_VERSION;
-        return new JsonObject()
-            .set("protocolVersion", version)
-            .object("capabilities", c -> c
-                .object("tools", t -> {})
-                .object("resources", r -> {})
-                .object("logging", l -> {}))
-            .object("serverInfo", s -> {
-                s.set("name", "bld");
-                if (serverTitle_ != null) {
-                    s.set("title", serverTitle_);
-                }
-                s.set("version", BldVersion.getVersion());
-            })
-            .set("instructions", instructions_ == null ? defaultInstructions() : instructions_);
-    }
-
-    /**
-     * Part of the {@link #execute} operation, handles the MCP
-     * {@code logging/setLevel} request.
-     * <p>
-     * The minimum level determines whether the console output of running
-     * tool calls is streamed as log message notifications, the output is
-     * sent at the {@code info} level.
-     *
-     * @param params the parameters of the set level request
-     * @return the empty set level result
-     * @since 3.0.0
-     */
-    protected JsonObject processLoggingSetLevel(JsonObject params) {
-        if (params == null ||
-            !(params.get("level") instanceof String level) ||
-            !LOG_LEVELS.contains(level)) {
-            throw new InvalidParamsException("Invalid logging level");
-        }
-        logLevel_ = level;
-        return new JsonObject();
-    }
-
-    /**
      * Part of the {@link #execute} operation, generates the default
      * instructions that the server reports during initialization when
      * none were provided.
@@ -569,58 +425,6 @@ public class McpOperation extends AbstractOperation<McpOperation> {
                 .append("be called without the human approving that specific call first.");
         }
         return instructions.toString();
-    }
-
-    /**
-     * Part of the {@link #execute} operation, lists the build commands
-     * as MCP tools.
-     *
-     * @return the tool listing result
-     * @since 3.0.0
-     */
-    protected JsonObject processToolsList() {
-        var tools = new JsonArray();
-        for (var entry : executor_.buildCommands().entrySet()) {
-            if (excludedCommands_.contains(entry.getKey())) {
-                continue;
-            }
-            var help = entry.getValue().getHelp();
-            var summary = help.getSummary();
-            var details = help.getDescription(entry.getKey());
-            var description = summary;
-            if (details != null && !details.isBlank()) {
-                description = summary == null || summary.isBlank() ? details : summary + "\n\n" + details;
-            }
-            var confirmation = confirmationCommands_.contains(entry.getKey());
-            if (confirmation) {
-                description = description + "\n\nThis command has significant external effects, " +
-                              "obtain explicit human confirmation before calling it.";
-            }
-            var tool_description = description;
-            tools.object(t -> {
-                t.set("name", entry.getKey());
-                if (serverTitle_ != null) {
-                    // the title distinguishes the same commands of multiple
-                    // projects in human-facing tool listings
-                    t.set("title", entry.getKey() + " (" + serverTitle_ + ")");
-                }
-                t.set("description", tool_description)
-                    .object("inputSchema", s -> s
-                        .set("type", "object")
-                        .object("properties", p -> p
-                            .object("arguments", a -> a
-                                .set("type", "array")
-                                .object("items", i -> i.set("type", "string"))
-                                .set("description", "The command line arguments to pass to the build command"))));
-                t.set("outputSchema", toolOutputSchema());
-                if (confirmation) {
-                    t.object("annotations", a -> a
-                        .set("destructiveHint", true)
-                        .set("openWorldHint", true));
-                }
-            });
-        }
-        return new JsonObject().set("tools", tools);
     }
 
     /**
@@ -664,54 +468,6 @@ public class McpOperation extends AbstractOperation<McpOperation> {
     }
 
     /**
-     * Part of the {@link #execute} operation, executes a build command
-     * for an MCP tool call.
-     *
-     * @param params the parameters of the tool call
-     * @return the tool call result with the captured console output
-     * @since 3.0.0
-     */
-    protected JsonObject processToolsCall(JsonObject params) {
-        if (params == null || !(params.get("name") instanceof String name)) {
-            throw new InvalidParamsException("Missing tool name");
-        }
-        // the exclusions are checked against the command that the name
-        // would actually resolve to, so that aliases, prefixes and fuzzy
-        // matches can't reach excluded commands either
-        var resolved = executor_.resolveCommand(name);
-        if (excludedCommands_.contains(name) ||
-            (resolved != null && excludedCommands_.contains(resolved))) {
-            throw new InvalidParamsException("Unknown tool: " + name);
-        }
-
-        var arguments = new ArrayList<String>();
-        // the tool arguments, when present, have to be an object, an
-        // explicit null is not the same as an omitted arguments
-        if (params.containsKey("arguments") && !(params.get("arguments") instanceof JsonObject)) {
-            throw new InvalidParamsException("The tool arguments have to be an object");
-        }
-        var tool_arguments = (JsonObject) params.get("arguments");
-        if (tool_arguments != null && tool_arguments.containsKey("arguments")) {
-            // the inner arguments array has to be an array of strings
-            if (!(tool_arguments.get("arguments") instanceof JsonArray argument_list)) {
-                throw new InvalidParamsException("The arguments have to be an array");
-            }
-            for (var argument : argument_list) {
-                if (!(argument instanceof String string)) {
-                    throw new InvalidParamsException("The arguments have to be strings");
-                }
-                arguments.add(string);
-            }
-        }
-
-        // tools that aren't part of the startup listing are still executed,
-        // the build process is the authority on the commands that exist,
-        // commands that were added to the build sources are callable even
-        // before the listing refreshes
-        return executeToolCall(name, arguments);
-    }
-
-    /**
      * Part of the {@link #execute} operation, executes a single build
      * command with the provided arguments as a separate build process,
      * capturing its console output.
@@ -721,56 +477,50 @@ public class McpOperation extends AbstractOperation<McpOperation> {
      * build classes are picked up, and the process can never disturb the
      * protocol streams of the server. Its standard input is closed, so a
      * command that would prompt reads end of input instead of leaving the
-     * server waiting on an answer that can't arrive.
+     * server waiting on an answer that can't arrive. The process is
+     * terminated when the thread is interrupted, which is how a call is
+     * cancelled.
      *
+     * @param call      the tool call, which receives the console output while
+     *                  the command runs
      * @param command   the name of the build command to execute
      * @param arguments the arguments to pass to the build command
      * @return the tool call result with the captured console output
-     * @since 3.0.0
+     * @throws InterruptedException when the call was cancelled
+     * @since 3.1.0
      */
-    protected JsonObject executeToolCall(String command, List<String> arguments) {
-        return executeToolCall(command, arguments, true);
+    protected McpResult executeToolCall(McpCall call, String command, List<String> arguments)
+    throws InterruptedException {
+        var result = executeBuildProcess(call, command, arguments, true);
+        // besides the console output, the result carries the execution
+        // metadata as structured content, matching the output schema of
+        // the tool listing
+        return McpResult.json(new JsonObject()
+                .set("command", command)
+                .set("exitStatus", result.exitStatus())
+                .set("timedOut", result.timedOut())
+                .set("truncated", result.truncated())
+                .set("durationMs", result.duration()), result.output())
+            .failed(result.failed());
     }
 
-    /**
-     * Part of the {@link #execute} operation, executes a single build
-     * command with the provided arguments as a separate build process,
-     * capturing its console output.
-     * <p>
-     * The command name and the excluded commands are passed to the build
-     * through the control file, so that they can never get mixed up with
-     * the command's own arguments. The build reports an unknown or
-     * excluded command through a status file, so that it can never be
-     * confused with a regular exit status of a build command.
-     *
-     * @param command           the name of the build command to execute
-     * @param arguments          the arguments to pass to the build command
-     * @param enforceExclusions  whether the excluded commands are refused,
-     *                           the internal resource generation doesn't
-     *                           enforce them
-     * @return the tool call result with the captured console output
-     * @since 3.0.0
-     */
-    protected JsonObject executeToolCall(String command, List<String> arguments, boolean enforceExclusions) {
-        return executeToolCall(command, arguments, enforceExclusions, true);
+    private record BuildResult(String output, int exitStatus, boolean timedOut, boolean truncated, long duration) {
+        boolean failed() {
+            return exitStatus != 0 || timedOut;
+        }
     }
 
-    /**
-     * Part of the {@link #execute} operation, executes a single build
-     * command with the provided arguments as a separate build process,
-     * capturing its console output.
-     *
-     * @param command           the name of the build command to execute
-     * @param arguments          the arguments to pass to the build command
-     * @param enforceExclusions  whether the excluded commands are refused
-     * @param streamOutput       whether the console output is streamed as
-     *                           log message notifications while the
-     *                           command runs, the internal resource
-     *                           generation doesn't stream
-     * @return the tool call result with the captured console output
-     * @since 3.0.0
-     */
-    protected JsonObject executeToolCall(String command, List<String> arguments, boolean enforceExclusions, boolean streamOutput) {
+    // The command name and the excluded commands are passed to the build
+    // through the control file, so that they can never get mixed up with the
+    // command's own arguments. The build reports an unknown or excluded
+    // command through a status file, so that it can never be confused with a
+    // regular exit status of a build command. A build for the server itself
+    // isn't a tool, it doesn't enforce the exclusions and sends no output.
+    private BuildResult executeBuildProcess(McpCall call, String command, List<String> arguments, boolean tool)
+    throws InterruptedException {
+        // waiting for the process ends when the call is cancelled
+        call.onCancelled(Thread.currentThread()::interrupt);
+
         var output = new StringBuilder();
         var truncated = new boolean[]{false};
         // the descendants are collected while the process is alive, so that
@@ -794,7 +544,7 @@ public class McpOperation extends AbstractOperation<McpOperation> {
             // the command line
             McpControl.write(control_file, command, arguments,
                 executor_.offline(), executor_.verbose(), executor_.showStacktrace(),
-                enforceExclusions ? excludedCommands_ : List.of());
+                tool ? excludedCommands_ : List.of());
             var builder = new ProcessBuilder(toolCallCommand(command, arguments));
             if (project_ != null) {
                 builder.directory(project_.workDirectory());
@@ -809,13 +559,13 @@ public class McpOperation extends AbstractOperation<McpOperation> {
             // files are always cleaned up
             deleteQuietly(control_file);
             deleteQuietly(status_file);
-            throw new RuntimeException("Unable to start the tool call process", e);
+            throw new McpException(McpException.INTERNAL_ERROR, "Unable to start the tool call process: " + e.getMessage());
         }
 
         var final_status_file = status_file;
         var final_control_file = control_file;
         try {
-            return runToolCallProcess(command, process, descendants, output, truncated, final_status_file, streamOutput);
+            return runBuildProcess(call, command, process, descendants, output, truncated, final_status_file, tool);
         } finally {
             deleteQuietly(final_control_file);
             deleteQuietly(final_status_file);
@@ -828,14 +578,11 @@ public class McpOperation extends AbstractOperation<McpOperation> {
         }
     }
 
-
-    private JsonObject runToolCallProcess(String command, Process process, Set<ProcessHandle> descendants,
-                                          StringBuilder output, boolean[] truncated, File status_file, boolean stream_output) {
-
-        var error = false;
+    private BuildResult runBuildProcess(McpCall call, String command, Process process, Set<ProcessHandle> descendants,
+                                        StringBuilder output, boolean[] truncated, File status_file, boolean stream_output)
+    throws InterruptedException {
         var timed_out = false;
-        // -1 signals that the exit status couldn't be determined, for
-        // instance when the wait for the process was interrupted
+        // -1 signals that the exit status couldn't be determined
         var exit_status = -1;
         var start_time = System.currentTimeMillis();
         try {
@@ -865,6 +612,7 @@ public class McpOperation extends AbstractOperation<McpOperation> {
             // the server
             var process_output = process.getInputStream();
             var reader = new Thread(() -> {
+                var progress = new OutputProgress(call);
                 try (var stream = new InputStreamReader(process_output, StandardCharsets.UTF_8)) {
                     var buffer = new char[8192];
                     int read;
@@ -883,10 +631,13 @@ public class McpOperation extends AbstractOperation<McpOperation> {
                                 truncated[0] = true;
                             }
                         }
-                        // the captured chunk is also streamed live as a log
-                        // message notification, outside of the output lock
+                        // the captured chunk is also sent while the command
+                        // runs, outside of the output lock
                         if (streamed != null) {
-                            sendToolCallOutput(command, streamed);
+                            sendToolCallOutput(call, streamed);
+                        }
+                        if (stream_output) {
+                            progress.append(buffer, read);
                         }
                     }
                 } catch (IOException e) {
@@ -903,7 +654,6 @@ public class McpOperation extends AbstractOperation<McpOperation> {
                 }
             }
             exit_status = process.waitFor();
-            error = exit_status != 0 || timed_out;
             // a background child can keep the output pipe open, the join
             // is bounded so that it can never block the server
             reader.join(10_000);
@@ -913,14 +663,7 @@ public class McpOperation extends AbstractOperation<McpOperation> {
                     output.append("\nThe command timed out after ").append(toolCallTimeout_).append(" seconds and was terminated.");
                 }
             }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            error = true;
-            synchronized (output) {
-                output.append(e).append('\n');
-            }
         } catch (IOException e) {
-            error = true;
             synchronized (output) {
                 output.append(e.getMessage() != null ? e.getMessage() : e.getClass().getName()).append('\n');
             }
@@ -945,40 +688,19 @@ public class McpOperation extends AbstractOperation<McpOperation> {
             // band so that they're never confused with a regular exit
             // status of a build command
             if (McpToolRunner.STATUS_UNKNOWN_COMMAND.equals(status) || McpToolRunner.STATUS_EXCLUDED_COMMAND.equals(status)) {
-                throw new InvalidParamsException("Unknown tool: " + command);
+                throw new McpException(McpException.INVALID_PARAMS, "Unknown tool: " + command);
             }
             if (McpToolRunner.STATUS_RUNNER_ERROR.equals(status)) {
-                throw new RuntimeException("The tool call process couldn't be set up");
+                throw new McpException(McpException.INTERNAL_ERROR, "The tool call process couldn't be set up");
             }
         }
 
-        String output_text;
-        boolean truncated_result;
         synchronized (output) {
-            truncated_result = truncated[0];
-            if (truncated_result) {
+            if (truncated[0]) {
                 output.append("\nThe output was truncated after ").append(outputLimit_).append(" characters.");
             }
-            output_text = output.toString();
+            return new BuildResult(output.toString(), exit_status, timed_out, truncated[0], System.currentTimeMillis() - start_time);
         }
-        var error_result = error;
-        var timed_out_result = timed_out;
-        var exit_status_result = exit_status;
-        var duration = System.currentTimeMillis() - start_time;
-        // besides the console output, the result carries the execution
-        // metadata as structured content, matching the output schema of
-        // the tool listing
-        return new JsonObject()
-            .array("content", c -> c.object(o -> o
-                .set("type", "text")
-                .set("text", output_text)))
-            .object("structuredContent", s -> s
-                .set("command", command)
-                .set("exitStatus", exit_status_result)
-                .set("timedOut", timed_out_result)
-                .set("truncated", truncated_result)
-                .set("durationMs", duration))
-            .set("isError", error_result);
     }
 
     private static void destroyProcessTree(Process process) {
@@ -1111,79 +833,6 @@ public class McpOperation extends AbstractOperation<McpOperation> {
     }
 
     /**
-     * Part of the {@link #execute} operation, lists the project resources.
-     * <p>
-     * Resources are only available when the operation was configured from
-     * a project.
-     *
-     * @return the resource listing result
-     * @since 3.0.0
-     */
-    protected JsonObject processResourcesList() {
-        var resources = new JsonArray();
-        if (project_ != null) {
-            resources.object(r -> r
-                .set("uri", RESOURCE_PROJECT)
-                .set("name", "project")
-                .set("description", "The identification and directory layout of the project, values that aren't configured are omitted")
-                .set("mimeType", "application/json"));
-            resources.object(r -> r
-                .set("uri", RESOURCE_DEPENDENCIES)
-                .set("name", "dependencies")
-                .set("description", "The declared dependencies and BOMs of the project, per scope")
-                .set("mimeType", "application/json"));
-            resources.object(r -> r
-                .set("uri", RESOURCE_DEPENDENCY_TREE)
-                .set("name", "dependency-tree")
-                .set("description", "The transitive dependency tree of the project")
-                .set("mimeType", "text/plain"));
-        }
-        return new JsonObject().set("resources", resources);
-    }
-
-    /**
-     * Part of the {@link #execute} operation, reads a project resource.
-     *
-     * @param params the parameters of the resource read request
-     * @return the resource contents result
-     * @since 3.0.0
-     */
-    protected JsonObject processResourcesRead(JsonObject params) {
-        if (params == null || !(params.get("uri") instanceof String uri)) {
-            throw new InvalidParamsException("Missing resource URI");
-        }
-        if (project_ == null) {
-            throw new ResourceNotFoundException(uri);
-        }
-
-        String mime_type;
-        String text;
-        switch (uri) {
-            case RESOURCE_PROJECT -> {
-                mime_type = "application/json";
-                text = readProjectResource();
-            }
-            case RESOURCE_DEPENDENCIES -> {
-                mime_type = "application/json";
-                text = readDependenciesResource();
-            }
-            case RESOURCE_DEPENDENCY_TREE -> {
-                mime_type = "text/plain";
-                text = readDependencyTreeResource();
-            }
-            default -> throw new ResourceNotFoundException(uri);
-        }
-
-        var resource_text = text;
-        var resource_mime_type = mime_type;
-        return new JsonObject()
-            .array("contents", c -> c.object(o -> o
-                .set("uri", uri)
-                .set("mimeType", resource_mime_type)
-                .set("text", resource_text)));
-    }
-
-    /**
      * Part of the {@link #execute} operation, describes the project
      * identification and directory layout as JSON.
      * <p>
@@ -1252,20 +901,19 @@ public class McpOperation extends AbstractOperation<McpOperation> {
      * Part of the {@link #execute} operation, generates the transitive
      * dependency tree of the project.
      *
+     * @param call the request for the resource
      * @return the dependency tree description
-     * @since 3.0.0
+     * @throws InterruptedException when the request was cancelled
+     * @since 3.1.0
      */
-    protected String readDependencyTreeResource() {
-        // the resource generation runs the command internally and doesn't
-        // enforce the tool exclusions, so that excluding the tool doesn't
-        // break the still advertised resource, its output is the resource
-        // itself and isn't streamed
-        var result = executeToolCall("dependency-tree", List.of(), false, false);
-        var text = result.getArray("content").getObject(0).getString("text");
-        if (result.getBoolean("isError")) {
-            throw new RuntimeException("Unable to generate the dependency tree:\n" + text);
+    protected String readDependencyTreeResource(McpCall call)
+    throws InterruptedException {
+        // excluding the tool doesn't break the still advertised resource
+        var result = executeBuildProcess(call, "dependency-tree", List.of(), false);
+        if (result.failed()) {
+            throw new McpException(McpException.INTERNAL_ERROR, "Unable to generate the dependency tree:\n" + result.output());
         }
-        return text;
+        return result.output();
     }
 
     /**

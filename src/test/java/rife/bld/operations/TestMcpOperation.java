@@ -16,15 +16,18 @@ import rife.bld.dependencies.VersionNumber;
 import rife.bld.operations.exceptions.OperationOptionException;
 import rife.json.Json;
 import rife.json.JsonObject;
+import rife.mcp.McpStdio;
 import rife.tools.FileUtils;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
 import java.io.PrintStream;
-import java.io.PrintWriter;
-import java.io.StringReader;
-import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -104,6 +107,17 @@ public class TestMcpOperation {
         }
     }
 
+    // only knows the aliases in the build process of a tool call
+    public static class ForgetfulBuild extends McpBuild {
+        public String resolveCommand(String command) {
+            return System.getenv(McpToolRunner.ENV_CONTROL_FILE) == null ? null : super.resolveCommand(command);
+        }
+
+        @BuildCommand(value = "strange name!", summary = "Can't be the name of a tool")
+        public void strange() {
+        }
+    }
+
     static class OnceOperation extends AbstractOperation<OnceOperation> {
         public void execute() {
             System.out.println("once executed");
@@ -121,7 +135,6 @@ public class TestMcpOperation {
     void testRunnerSetupFailureIsAServerError() {
         var operation = new McpOperation()
             .executor(new NoDefaultConstructorBuild("x"));
-        initialize(operation);
         // the runner can't instantiate the class through a no-arg
         // constructor, this is reported as an internal server error
         var response = process(operation, """
@@ -146,23 +159,19 @@ public class TestMcpOperation {
         return new McpBuild();
     }
 
-    private void initialize(McpOperation operation) {
-        operation.processMessage("""
-            {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}""");
-        operation.processMessage("""
-            {"jsonrpc":"2.0","method":"notifications/initialized"}""");
-    }
-
     private McpOperation createOperation() {
         var operation = new McpOperation()
             .executor(createBuild())
             .serverTitle("mcp_test");
-        initialize(operation);
         return operation;
     }
 
+    private static String text(JsonObject response) {
+        return response.getObject("result").getArray("content").getObject(0).getString("text");
+    }
+
     private JsonObject process(McpOperation operation, String message) {
-        var response = operation.processMessage(message);
+        var response = operation.createServer().answer(message);
         assertNotNull(response);
         return Json.parseObject(response);
     }
@@ -192,7 +201,7 @@ public class TestMcpOperation {
         // most recent supported one
         var fallback = process(operation, """
             {"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999-01-01","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}""");
-        assertEquals(McpOperation.PROTOCOL_VERSION, fallback.getObject("result").getString("protocolVersion"));
+        assertEquals("2025-11-25", fallback.getObject("result").getString("protocolVersion"));
     }
 
     @Test
@@ -243,10 +252,10 @@ public class TestMcpOperation {
             {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":5}}""");
         assertEquals(-32602, numeric_name.getObject("error").getInt("code"));
 
-        // an explicit null params is not the same as an omitted params
+        // an explicit null params is the same as an omitted params
         var null_params = process(operation, """
             {"jsonrpc":"2.0","id":5,"method":"ping","params":null}""");
-        assertEquals(-32602, null_params.getObject("error").getInt("code"));
+        assertTrue(null_params.getObject("result").isEmpty());
 
         // a malformed envelope without an id gets an error with a null id,
         // it isn't silently discarded as a notification
@@ -263,7 +272,7 @@ public class TestMcpOperation {
         var operation = createOperation();
         // an id-less request method is a malformed notification, it must
         // not execute and gets no response
-        assertNull(operation.processMessage("""
+        assertNull(operation.createServer().answer("""
             {"jsonrpc":"2.0","method":"tools/call","params":{"name":"hello"}}"""));
     }
 
@@ -272,10 +281,10 @@ public class TestMcpOperation {
         var operation = createOperation();
         // a notification with malformed params still gets no response, a
         // notification is never answered
-        assertNull(operation.processMessage("""
+        assertNull(operation.createServer().answer("""
             {"jsonrpc":"2.0","method":"ping","params":[]}"""));
         // a notification with an unknown method gets no response either
-        assertNull(operation.processMessage("""
+        assertNull(operation.createServer().answer("""
             {"jsonrpc":"2.0","method":"bogus"}"""));
     }
 
@@ -286,13 +295,13 @@ public class TestMcpOperation {
         // offered, an unsupported request falls back to the newest
         var response = process(operation, """
             {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""");
-        assertEquals(McpOperation.PROTOCOL_VERSION, response.getObject("result").getString("protocolVersion"));
+        assertEquals("2025-11-25", response.getObject("result").getString("protocolVersion"));
     }
 
     @Test
     void testInitializedNotificationIsSilent() {
         var operation = createOperation();
-        assertNull(operation.processMessage("""
+        assertNull(operation.createServer().answer("""
             {"jsonrpc":"2.0","method":"notifications/initialized"}"""));
     }
 
@@ -345,7 +354,6 @@ public class TestMcpOperation {
     @Test
     void testCustomAndInheritedCommands() {
         var operation = new McpOperation().executor(new ExtendedBuild());
-        initialize(operation);
 
         var response = process(operation, """
             {"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
@@ -445,7 +453,6 @@ public class TestMcpOperation {
         build.offline(true);
         build.verbose(true);
         var operation = new McpOperation().executor(build);
-        initialize(operation);
 
         // the offline and verbose state of the original invocation
         // carries over into the tool call processes
@@ -456,25 +463,26 @@ public class TestMcpOperation {
     }
 
     @Test
-    void testInitializationGating() {
+    void testInitializationGating()
+    throws Exception {
         var operation = new McpOperation()
             .executor(createBuild())
             .serverTitle("mcp_test");
 
         // pings are served before initialization, other requests are not
-        var ping = process(operation, """
-            {"jsonrpc":"2.0","id":1,"method":"ping"}""");
-        assertNotNull(ping.getObject("result"));
-        var gated = process(operation, """
-            {"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
-        assertEquals(-32600, gated.getObject("error").getInt("code"));
-        assertTrue(gated.getObject("error").getString("message").contains("not initialized"));
-
+        var input = """
+            {"jsonrpc":"2.0","id":1,"method":"ping"}
+            {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+            {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}
+            {"jsonrpc":"2.0","id":3,"method":"tools/list"}
+            """;
+        var output = new ByteArrayOutputStream();
+        new McpStdio(operation.createServer()).serve(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)), output);
+        var responses = output.toString(StandardCharsets.UTF_8).lines().map(Json::parseObject).toList();
+        assertNotNull(responses.get(0).getObject("result"));
+        assertEquals(-32600, responses.get(1).getObject("error").getInt("code"));
         // after initialization the same request is served
-        initialize(operation);
-        var listing = process(operation, """
-            {"jsonrpc":"2.0","id":3,"method":"tools/list"}""");
-        assertNotNull(listing.getObject("result").getArray("tools"));
+        assertNotNull(responses.get(3).getObject("result").getArray("tools"));
     }
 
     @Test
@@ -506,7 +514,14 @@ public class TestMcpOperation {
         var operation = createOperation();
         var response = process(operation, """
             {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hello","arguments":{"arguments":[1,true]}}}""");
-        assertEquals(-32602, response.getObject("error").getInt("code"));
+        // the agent gets to read what's wrong, and the build doesn't run
+        assertTrue(response.getObject("result").getBoolean("isError"));
+        assertEquals("arguments[0] has to be a text\narguments[1] has to be a text", text(response));
+
+        var misspelled = process(operation, """
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hello","arguments":{"args":["a"]}}}""");
+        assertTrue(misspelled.getObject("result").getBoolean("isError"));
+        assertEquals("unknown argument 'args', accepted: arguments", text(misspelled));
     }
 
     @Test
@@ -593,14 +608,15 @@ public class TestMcpOperation {
     @Test
     void testToolArgumentsMustBeStructured() {
         var operation = createOperation();
-        // an explicit null tool arguments is not the same as omitted
+        // an explicit null tool arguments is the same as omitted
         var null_args = process(operation, """
             {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hello","arguments":null}}""");
-        assertEquals(-32602, null_args.getObject("error").getInt("code"));
+        assertEquals("hello", text(null_args).trim());
         // the inner arguments array must be an array
         var bad_list = process(operation, """
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hello","arguments":{"arguments":"nope"}}}""");
-        assertEquals(-32602, bad_list.getObject("error").getInt("code"));
+        assertTrue(bad_list.getObject("result").getBoolean("isError"));
+        assertEquals("arguments has to be a list of texts", text(bad_list));
         // a numeric list cursor is rejected
         var bad_cursor = process(operation, """
             {"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"cursor":5}}""");
@@ -619,13 +635,14 @@ public class TestMcpOperation {
 
     @Test
     void testChildProcessEnforcesExclusions() {
-        // the build process itself refuses an excluded command, this bypasses
-        // the server-side check and exercises the child enforcement, hi is
-        // an alias of the excluded hello and is refused there
-        var operation = createOperation()
+        // the server doesn't recognize the alias of the excluded command, the
+        // build process does and refuses it
+        var operation = new McpOperation()
+            .executor(new ForgetfulBuild())
             .excludeCommand("hello");
-        assertThrows(RuntimeException.class,
-            () -> operation.executeToolCall("hi", List.of(), true));
+        var response = process(operation, """
+            {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hi"}}""");
+        assertEquals("Unknown tool: hi", response.getObject("error").getString("message"));
     }
 
     @Test
@@ -716,7 +733,7 @@ public class TestMcpOperation {
         assertEquals(-32601, response.getObject("error").getInt("code"));
 
         // unknown notifications don't warrant a response
-        assertNull(operation.processMessage("""
+        assertNull(operation.createServer().answer("""
             {"jsonrpc":"2.0","method":"bogus/notification"}"""));
     }
 
@@ -804,10 +821,9 @@ public class TestMcpOperation {
     @Test
     void testResourcesWithoutProject() {
         var operation = createOperation();
-        initialize(operation);
         var listing = process(operation, """
             {"jsonrpc":"2.0","id":1,"method":"resources/list"}""");
-        assertTrue(listing.getObject("result").getArray("resources").isEmpty());
+        assertEquals(-32601, listing.getObject("error").getInt("code"));
 
         var read = process(operation, """
             {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"bld://project"}}""");
@@ -826,7 +842,6 @@ public class TestMcpOperation {
             project.dependencies().scope(Scope.test)
                 .include(new Dependency("com.example", "t", new VersionNumber(2, 0, 0)));
             var operation = new McpOperation().fromProject(project);
-            initialize(operation);
 
             // the three project resources are listed
             var listing = process(operation, """
@@ -880,7 +895,6 @@ public class TestMcpOperation {
         var tmp = Files.createTempDirectory("mcptree").toFile();
         try {
             var operation = new McpOperation().fromProject(new McpProject(tmp));
-            initialize(operation);
             var response = process(operation, """
                 {"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"bld://dependency-tree"}}""");
             var content = response.getObject("result").getArray("contents").getObject(0);
@@ -899,7 +913,6 @@ public class TestMcpOperation {
             var operation = new McpOperation()
                 .fromProject(new McpProject(tmp))
                 .excludeCommand("dependency-tree");
-            initialize(operation);
 
             // excluding the dependency-tree tool doesn't break the still
             // advertised dependency-tree resource, its generation doesn't
@@ -919,7 +932,6 @@ public class TestMcpOperation {
         var tmp = Files.createTempDirectory("mcptreefail").toFile();
         try {
             var operation = new McpOperation().fromProject(new FailingTreeProject(tmp));
-            initialize(operation);
             var response = process(operation, """
                 {"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"bld://dependency-tree"}}""");
             var error = response.getObject("error");
@@ -1184,13 +1196,13 @@ public class TestMcpOperation {
                 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"compile"}}
                 {"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"bld://project"}}
                 """;
-            var output = new StringWriter();
-            operation.executeServerLoop(new BufferedReader(new StringReader(input)), new PrintWriter(output));
+            var output = new ByteArrayOutputStream();
+            new McpStdio(operation.createServer()).serve(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)), output);
 
             // the streamed log notifications are interleaved with the
             // responses, only the responses are counted here
             var responses = new ArrayList<JsonObject>();
-            for (var line : output.toString().trim().split("\n")) {
+            for (var line : output.toString(StandardCharsets.UTF_8).trim().split("\n")) {
                 var message = Json.parseObject(line);
                 if (message.getString("method") == null) {
                     responses.add(message);
@@ -1228,10 +1240,10 @@ public class TestMcpOperation {
             {"jsonrpc":"2.0","method":"notifications/initialized"}
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hello","arguments":{"arguments":["stream"]}}}
             """;
-        var output = new StringWriter();
-        operation.executeServerLoop(new BufferedReader(new StringReader(input)), new PrintWriter(output));
+        var output = new ByteArrayOutputStream();
+        new McpStdio(operation.createServer()).serve(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)), output);
 
-        var lines = output.toString().trim().split("\n");
+        var lines = output.toString(StandardCharsets.UTF_8).trim().split("\n");
         // the console output arrives live as log message notifications
         // before the tool call response
         var streamed = new StringBuilder();
@@ -1266,10 +1278,10 @@ public class TestMcpOperation {
             {"jsonrpc":"2.0","id":2,"method":"logging/setLevel","params":{"level":"warning"}}
             {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hello","arguments":{"arguments":["quiet"]}}}
             """;
-        var output = new StringWriter();
-        operation.executeServerLoop(new BufferedReader(new StringReader(input)), new PrintWriter(output));
+        var output = new ByteArrayOutputStream();
+        new McpStdio(operation.createServer()).serve(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)), output);
 
-        var lines = output.toString().trim().split("\n");
+        var lines = output.toString(StandardCharsets.UTF_8).trim().split("\n");
         // a more severe minimum level suppresses the output streaming,
         // only the three responses are written
         assertEquals(3, lines.length);
@@ -1309,13 +1321,13 @@ public class TestMcpOperation {
 
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hello","arguments":{"arguments":["loop"]}}}
             """;
-        var output = new StringWriter();
-        operation.executeServerLoop(new BufferedReader(new StringReader(input)), new PrintWriter(output));
+        var output = new ByteArrayOutputStream();
+        new McpStdio(operation.createServer()).serve(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)), output);
 
         // the streamed log notifications are interleaved with the
         // responses, only the responses are counted here
         var responses = new ArrayList<JsonObject>();
-        for (var line : output.toString().trim().split("\n")) {
+        for (var line : output.toString(StandardCharsets.UTF_8).trim().split("\n")) {
             var message = Json.parseObject(line);
             if (message.getString("method") == null) {
                 responses.add(message);
@@ -1326,5 +1338,95 @@ public class TestMcpOperation {
         var call = responses.get(1);
         assertEquals(2, call.getInt("id"));
         assertEquals("hello loop", call.getObject("result").getArray("content").getObject(0).getString("text").trim());
+    }
+
+    private static final String MODERN = """
+        "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}""";
+
+    @Test
+    void testCommandsThatCantBeToolsAreSkipped() {
+        var operation = new McpOperation().executor(new ForgetfulBuild());
+        var listing = operation.createServer().answer("""
+            {"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
+        assertTrue(listing.contains("\"custom-greet\""));
+        assertFalse(listing.contains("strange"));
+    }
+
+    @Test
+    void testARequestWithoutAHandshake() {
+        var operation = createOperation();
+        var discovered = process(operation, """
+            {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{%s}}}""".formatted(MODERN)).getObject("result");
+        assertEquals("2026-07-28", discovered.getArray("supportedVersions").getString(0));
+        assertTrue(discovered.getString("instructions").contains("the bld project 'mcp_test'"));
+
+        var response = process(operation, """
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"trouble",%s}}}""".formatted(MODERN));
+        assertTrue(response.getObject("result").getBoolean("isError"));
+        assertTrue(text(response).contains("boom"));
+    }
+
+    @Test
+    void testTheLastLineIsSentAsProgress()
+    throws Exception {
+        var input = """
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"spam",%s,"progressToken":"p"}}}
+            """.formatted(MODERN);
+        var output = new ByteArrayOutputStream();
+        new McpStdio(createOperation().outputLimit(150).createServer()).serve(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)), output);
+
+        var messages = output.toString(StandardCharsets.UTF_8).lines().map(Json::parseObject).toList();
+        // the client didn't ask for log messages
+        assertTrue(messages.stream().noneMatch(m -> "notifications/message".equals(m.getString("method"))));
+        var progress = messages.get(0);
+        assertEquals("notifications/progress", progress.getString("method"));
+        assertEquals("p", progress.getObject("params").getString("progressToken"));
+        assertTrue(progress.getObject("params").getInt("progress") >= 1);
+        assertEquals("x".repeat(100), progress.getObject("params").getString("message"));
+        assertEquals(2, messages.get(messages.size() - 1).getInt("id"));
+    }
+
+    @Test
+    void testACancelledBuildIsTerminated()
+    throws Exception {
+        var to_server = new PipedOutputStream();
+        var server_input = new PipedInputStream(to_server);
+        var from_server = new PipedInputStream(1 << 16);
+        var server_output = new PipedOutputStream(from_server);
+        var stdio = new McpStdio(createOperation().createServer());
+        var server = new Thread(() -> {
+            try (server_output) {
+                stdio.serve(server_input, server_output);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        server.start();
+        var received = new BufferedReader(new InputStreamReader(from_server, StandardCharsets.UTF_8));
+
+        // the command starts another process that sleeps for a minute
+        to_server.write("""
+            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nested"}}
+            """.getBytes(StandardCharsets.UTF_8));
+        to_server.flush();
+        assertEquals(1, Json.parseObject(received.readLine()).getInt("id"));
+        assertEquals("notifications/message", Json.parseObject(received.readLine()).getString("method"));
+        var start = System.nanoTime();
+        to_server.write("""
+            {"jsonrpc":"2.0","id":3,"method":"ping"}
+            {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}
+            {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"hello"}}
+            """.getBytes(StandardCharsets.UTF_8));
+        to_server.close();
+
+        // the ping doesn't wait for the build, and the next command runs
+        assertEquals(3, Json.parseObject(received.readLine()).getInt("id"));
+        assertEquals("hello", Json.parseObject(received.readLine()).getObject("params").getString("logger"));
+        assertEquals("hello", text(Json.parseObject(received.readLine())).trim());
+        assertNull(received.readLine());
+        server.join();
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(20));
+        assertTrue(ProcessHandle.current().descendants().noneMatch(ProcessHandle::isAlive));
     }
 }
