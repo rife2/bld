@@ -19,11 +19,9 @@ import rife.json.JsonObject;
 import rife.mcp.McpStdio;
 import rife.tools.FileUtils;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
@@ -32,7 +30,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -1391,18 +1393,30 @@ public class TestMcpOperation {
     throws Exception {
         var to_server = new PipedOutputStream();
         var server_input = new PipedInputStream(to_server);
-        var from_server = new PipedInputStream(1 << 16);
-        var server_output = new PipedOutputStream(from_server);
+        // a pipe fails when the thread that last wrote to it has ended
+        var received = new LinkedBlockingQueue<String>();
+        var server_output = new OutputStream() {
+            private final ByteArrayOutputStream line_ = new ByteArrayOutputStream();
+
+            public void write(int b) {
+                if (b == '\n') {
+                    received.add(line_.toString(StandardCharsets.UTF_8));
+                    line_.reset();
+                } else {
+                    line_.write(b);
+                }
+            }
+        };
+        var before = javaProcesses();
         var stdio = new McpStdio(createOperation().createServer());
         var server = new Thread(() -> {
-            try (server_output) {
+            try {
                 stdio.serve(server_input, server_output);
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
         });
         server.start();
-        var received = new BufferedReader(new InputStreamReader(from_server, StandardCharsets.UTF_8));
 
         // the command starts another process that sleeps for a minute
         to_server.write("""
@@ -1410,9 +1424,17 @@ public class TestMcpOperation {
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nested"}}
             """.getBytes(StandardCharsets.UTF_8));
         to_server.flush();
-        assertEquals(1, Json.parseObject(received.readLine()).getInt("id"));
-        assertEquals("notifications/message", Json.parseObject(received.readLine()).getString("method"));
+        assertEquals(1, next(received).getInt("id"));
+        assertEquals("notifications/message", next(received).getString("method"));
         var start = System.nanoTime();
+        Set<ProcessHandle> started;
+        do {
+            assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(20));
+            Thread.sleep(20);
+            started = javaProcesses();
+            started.removeAll(before);
+        } while (started.size() < 2);
+        start = System.nanoTime();
         to_server.write("""
             {"jsonrpc":"2.0","id":3,"method":"ping"}
             {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}
@@ -1421,12 +1443,28 @@ public class TestMcpOperation {
         to_server.close();
 
         // the ping doesn't wait for the build, and the next command runs
-        assertEquals(3, Json.parseObject(received.readLine()).getInt("id"));
-        assertEquals("hello", Json.parseObject(received.readLine()).getObject("params").getString("logger"));
-        assertEquals("hello", text(Json.parseObject(received.readLine())).trim());
-        assertNull(received.readLine());
+        assertEquals(3, next(received).getInt("id"));
+        assertEquals("hello", next(received).getObject("params").getString("logger"));
+        assertEquals("hello", text(next(received)).trim());
         server.join();
+        assertTrue(received.isEmpty());
         assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(20));
-        assertTrue(ProcessHandle.current().descendants().noneMatch(ProcessHandle::isAlive));
+        for (var process : started) {
+            process.onExit().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    // Windows can also have a console process
+    private static Set<ProcessHandle> javaProcesses() {
+        return ProcessHandle.current().descendants()
+            .filter(p -> p.info().command().orElse("").matches(".*java(\\.exe)?"))
+            .collect(Collectors.toSet());
+    }
+
+    private static JsonObject next(BlockingQueue<String> received)
+    throws InterruptedException {
+        var line = received.poll(20, TimeUnit.SECONDS);
+        assertNotNull(line);
+        return Json.parseObject(line);
     }
 }
