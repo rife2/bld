@@ -22,6 +22,12 @@ jobs:
       matrix:
         os: [ ubuntu-latest, macos-latest, windows-latest ]
         java-version: [ 17, 21, 25, 26 ]
+        # GitHub has few macOS machines
+        exclude:
+          - os: macos-latest
+            java-version: 21
+          - os: macos-latest
+            java-version: 25
         include:
           - os: ubuntu-latest
             run-db-tests: true
