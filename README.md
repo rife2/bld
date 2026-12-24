@@ -106,6 +106,10 @@ Boot, Checkstyle, PMD, SpotBugs, JaCoCo code coverage, ANTLR4, PIT mutation
 testing, TestNG, and many others. Writing your own extension is just writing
 Java code.
 
+Since version 3.1, `./bld dev` runs a RIFE2 web project while you work on it.
+Each time you save a Java file, it's compiled, the application restarts and the
+page in your browser reloads.
+
 # Ready for AI agents
 
 Since version 3.0, `bld` can serve your build commands as Model Context
