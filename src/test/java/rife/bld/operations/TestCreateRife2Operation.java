@@ -109,30 +109,30 @@ public class TestCreateRife2Operation {
                     /my-app/lib/standalone
                     /my-app/lib/standalone/jakarta\\.servlet-api-6\\.0\\.0-sources\\.jar
                     /my-app/lib/standalone/jakarta\\.servlet-api-6\\.0\\.0\\.jar
-                    /my-app/lib/standalone/jetty-ee10-servlet-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-ee10-servlet-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-http-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-http-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-io-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-io-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-security-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-security-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-server-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-server-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-session-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-session-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-util-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-util-12\\.1\\.12\\.jar
+                    /my-app/lib/standalone/jetty-ee10-servlet-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-ee10-servlet-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-http-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-http-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-io-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-io-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-security-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-security-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-server-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-server-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-session-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-session-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-util-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-util-12\\.1\\.16\\.jar
                     /my-app/lib/standalone/modules
-                    /my-app/lib/standalone/slf4j-api-2\\.0\\.18-sources\\.jar
-                    /my-app/lib/standalone/slf4j-api-2\\.0\\.18\\.jar
-                    /my-app/lib/standalone/slf4j-simple-2\\.0\\.18-sources\\.jar
-                    /my-app/lib/standalone/slf4j-simple-2\\.0\\.18\\.jar
+                    /my-app/lib/standalone/slf4j-api-2\\.0\\.20-sources\\.jar
+                    /my-app/lib/standalone/slf4j-api-2\\.0\\.20\\.jar
+                    /my-app/lib/standalone/slf4j-simple-2\\.0\\.20-sources\\.jar
+                    /my-app/lib/standalone/slf4j-simple-2\\.0\\.20\\.jar
                     /my-app/lib/test
                     /my-app/lib/test/apiguardian-api-1\\.1\\.2-sources\\.jar
                     /my-app/lib/test/apiguardian-api-1\\.1\\.2\\.jar
-                    /my-app/lib/test/jsoup-1\\.23\\.2-sources\\.jar
-                    /my-app/lib/test/jsoup-1\\.23\\.2\\.jar
+                    /my-app/lib/test/jsoup-1\\.24\\.1-sources\\.jar
+                    /my-app/lib/test/jsoup-1\\.24\\.1\\.jar
                     /my-app/lib/test/jspecify-1\\.0\\.0-sources\\.jar
                     /my-app/lib/test/jspecify-1\\.0\\.0\\.jar
                     /my-app/lib/test/junit-jupiter-6\\.1\\.3-sources\\.jar
@@ -230,30 +230,30 @@ public class TestCreateRife2Operation {
                     /my-app/lib/standalone
                     /my-app/lib/standalone/jakarta\\.servlet-api-6\\.0\\.0-sources\\.jar
                     /my-app/lib/standalone/jakarta\\.servlet-api-6\\.0\\.0\\.jar
-                    /my-app/lib/standalone/jetty-ee10-servlet-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-ee10-servlet-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-http-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-http-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-io-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-io-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-security-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-security-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-server-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-server-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-session-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-session-12\\.1\\.12\\.jar
-                    /my-app/lib/standalone/jetty-util-12\\.1\\.12-sources\\.jar
-                    /my-app/lib/standalone/jetty-util-12\\.1\\.12\\.jar
+                    /my-app/lib/standalone/jetty-ee10-servlet-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-ee10-servlet-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-http-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-http-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-io-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-io-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-security-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-security-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-server-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-server-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-session-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-session-12\\.1\\.16\\.jar
+                    /my-app/lib/standalone/jetty-util-12\\.1\\.16-sources\\.jar
+                    /my-app/lib/standalone/jetty-util-12\\.1\\.16\\.jar
                     /my-app/lib/standalone/modules
-                    /my-app/lib/standalone/slf4j-api-2\\.0\\.18-sources\\.jar
-                    /my-app/lib/standalone/slf4j-api-2\\.0\\.18\\.jar
-                    /my-app/lib/standalone/slf4j-simple-2\\.0\\.18-sources\\.jar
-                    /my-app/lib/standalone/slf4j-simple-2\\.0\\.18\\.jar
+                    /my-app/lib/standalone/slf4j-api-2\\.0\\.20-sources\\.jar
+                    /my-app/lib/standalone/slf4j-api-2\\.0\\.20\\.jar
+                    /my-app/lib/standalone/slf4j-simple-2\\.0\\.20-sources\\.jar
+                    /my-app/lib/standalone/slf4j-simple-2\\.0\\.20\\.jar
                     /my-app/lib/test
                     /my-app/lib/test/apiguardian-api-1\\.1\\.2-sources\\.jar
                     /my-app/lib/test/apiguardian-api-1\\.1\\.2\\.jar
-                    /my-app/lib/test/jsoup-1\\.23\\.2-sources\\.jar
-                    /my-app/lib/test/jsoup-1\\.23\\.2\\.jar
+                    /my-app/lib/test/jsoup-1\\.24\\.1-sources\\.jar
+                    /my-app/lib/test/jsoup-1\\.24\\.1\\.jar
                     /my-app/lib/test/jspecify-1\\.0\\.0-sources\\.jar
                     /my-app/lib/test/jspecify-1\\.0\\.0\\.jar
                     /my-app/lib/test/junit-jupiter-6\\.1\\.3-sources\\.jar
@@ -485,22 +485,22 @@ public class TestCreateRife2Operation {
                 /my-app/lib/local/apiguardian-api-1\\.1\\.2\\.jar
                 /my-app/lib/local/jakarta\\.servlet-api-6\\.0\\.0-sources\\.jar
                 /my-app/lib/local/jakarta\\.servlet-api-6\\.0\\.0\\.jar
-                /my-app/lib/local/jetty-ee10-servlet-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local/jetty-ee10-servlet-12\\.1\\.12\\.jar
-                /my-app/lib/local/jetty-http-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local/jetty-http-12\\.1\\.12\\.jar
-                /my-app/lib/local/jetty-io-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local/jetty-io-12\\.1\\.12\\.jar
-                /my-app/lib/local/jetty-security-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local/jetty-security-12\\.1\\.12\\.jar
-                /my-app/lib/local/jetty-server-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local/jetty-server-12\\.1\\.12\\.jar
-                /my-app/lib/local/jetty-session-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local/jetty-session-12\\.1\\.12\\.jar
-                /my-app/lib/local/jetty-util-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local/jetty-util-12\\.1\\.12\\.jar
-                /my-app/lib/local/jsoup-1\\.23\\.2-sources\\.jar
-                /my-app/lib/local/jsoup-1\\.23\\.2\\.jar
+                /my-app/lib/local/jetty-ee10-servlet-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local/jetty-ee10-servlet-12\\.1\\.16\\.jar
+                /my-app/lib/local/jetty-http-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local/jetty-http-12\\.1\\.16\\.jar
+                /my-app/lib/local/jetty-io-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local/jetty-io-12\\.1\\.16\\.jar
+                /my-app/lib/local/jetty-security-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local/jetty-security-12\\.1\\.16\\.jar
+                /my-app/lib/local/jetty-server-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local/jetty-server-12\\.1\\.16\\.jar
+                /my-app/lib/local/jetty-session-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local/jetty-session-12\\.1\\.16\\.jar
+                /my-app/lib/local/jetty-util-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local/jetty-util-12\\.1\\.16\\.jar
+                /my-app/lib/local/jsoup-1\\.24\\.1-sources\\.jar
+                /my-app/lib/local/jsoup-1\\.24\\.1\\.jar
                 /my-app/lib/local/jspecify-1\\.0\\.0-sources\\.jar
                 /my-app/lib/local/jspecify-1\\.0\\.0\\.jar
                 /my-app/lib/local/junit-jupiter-6\\.1\\.3-sources\\.jar
@@ -521,10 +521,10 @@ public class TestCreateRife2Operation {
                 /my-app/lib/local/opentest4j-1\\.3\\.0\\.jar
                 /my-app/lib/local/rife2-.*-sources\\.jar
                 /my-app/lib/local/rife2-.*\\.jar
-                /my-app/lib/local/slf4j-api-2\\.0\\.18-sources\\.jar
-                /my-app/lib/local/slf4j-api-2\\.0\\.18\\.jar
-                /my-app/lib/local/slf4j-simple-2\\.0\\.18-sources\\.jar
-                /my-app/lib/local/slf4j-simple-2\\.0\\.18\\.jar
+                /my-app/lib/local/slf4j-api-2\\.0\\.20-sources\\.jar
+                /my-app/lib/local/slf4j-api-2\\.0\\.20\\.jar
+                /my-app/lib/local/slf4j-simple-2\\.0\\.20-sources\\.jar
+                /my-app/lib/local/slf4j-simple-2\\.0\\.20\\.jar
                 /my-app/lib/provided
                 /my-app/lib/provided/modules
                 /my-app/lib/runtime
@@ -653,29 +653,29 @@ public class TestCreateRife2Operation {
                 /my-app/lib/local_standalone
                 /my-app/lib/local_standalone/jakarta\\.servlet-api-6\\.0\\.0-sources\\.jar
                 /my-app/lib/local_standalone/jakarta\\.servlet-api-6\\.0\\.0\\.jar
-                /my-app/lib/local_standalone/jetty-ee10-servlet-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local_standalone/jetty-ee10-servlet-12\\.1\\.12\\.jar
-                /my-app/lib/local_standalone/jetty-http-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local_standalone/jetty-http-12\\.1\\.12\\.jar
-                /my-app/lib/local_standalone/jetty-io-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local_standalone/jetty-io-12\\.1\\.12\\.jar
-                /my-app/lib/local_standalone/jetty-security-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local_standalone/jetty-security-12\\.1\\.12\\.jar
-                /my-app/lib/local_standalone/jetty-server-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local_standalone/jetty-server-12\\.1\\.12\\.jar
-                /my-app/lib/local_standalone/jetty-session-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local_standalone/jetty-session-12\\.1\\.12\\.jar
-                /my-app/lib/local_standalone/jetty-util-12\\.1\\.12-sources\\.jar
-                /my-app/lib/local_standalone/jetty-util-12\\.1\\.12\\.jar
-                /my-app/lib/local_standalone/slf4j-api-2\\.0\\.18-sources\\.jar
-                /my-app/lib/local_standalone/slf4j-api-2\\.0\\.18\\.jar
-                /my-app/lib/local_standalone/slf4j-simple-2\\.0\\.18-sources\\.jar
-                /my-app/lib/local_standalone/slf4j-simple-2\\.0\\.18\\.jar
+                /my-app/lib/local_standalone/jetty-ee10-servlet-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local_standalone/jetty-ee10-servlet-12\\.1\\.16\\.jar
+                /my-app/lib/local_standalone/jetty-http-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local_standalone/jetty-http-12\\.1\\.16\\.jar
+                /my-app/lib/local_standalone/jetty-io-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local_standalone/jetty-io-12\\.1\\.16\\.jar
+                /my-app/lib/local_standalone/jetty-security-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local_standalone/jetty-security-12\\.1\\.16\\.jar
+                /my-app/lib/local_standalone/jetty-server-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local_standalone/jetty-server-12\\.1\\.16\\.jar
+                /my-app/lib/local_standalone/jetty-session-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local_standalone/jetty-session-12\\.1\\.16\\.jar
+                /my-app/lib/local_standalone/jetty-util-12\\.1\\.16-sources\\.jar
+                /my-app/lib/local_standalone/jetty-util-12\\.1\\.16\\.jar
+                /my-app/lib/local_standalone/slf4j-api-2\\.0\\.20-sources\\.jar
+                /my-app/lib/local_standalone/slf4j-api-2\\.0\\.20\\.jar
+                /my-app/lib/local_standalone/slf4j-simple-2\\.0\\.20-sources\\.jar
+                /my-app/lib/local_standalone/slf4j-simple-2\\.0\\.20\\.jar
                 /my-app/lib/local_test
                 /my-app/lib/local_test/apiguardian-api-1\\.1\\.2-sources\\.jar
                 /my-app/lib/local_test/apiguardian-api-1\\.1\\.2\\.jar
-                /my-app/lib/local_test/jsoup-1\\.23\\.2-sources\\.jar
-                /my-app/lib/local_test/jsoup-1\\.23\\.2\\.jar
+                /my-app/lib/local_test/jsoup-1\\.24\\.1-sources\\.jar
+                /my-app/lib/local_test/jsoup-1\\.24\\.1\\.jar
                 /my-app/lib/local_test/jspecify-1\\.0\\.0-sources\\.jar
                 /my-app/lib/local_test/jspecify-1\\.0\\.0\\.jar
                 /my-app/lib/local_test/junit-jupiter-6\\.1\\.3-sources\\.jar
