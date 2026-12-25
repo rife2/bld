@@ -120,6 +120,32 @@ public class JavacOptions extends ArrayList<String> {
     }
 
     /**
+     * Helper method to add an option for each {@code name=value}, a value
+     * without a name is added to the one before it
+     */
+    private JavacOptions addRepeatedOption(String option, Collection<String> values) {
+        if (isNotEmpty(values)) {
+            var assignments = new ArrayList<String>();
+            for (var value : values) {
+                if (value == null || value.isEmpty()) {
+                    continue;
+                }
+                if (assignments.isEmpty() || value.contains("=")) {
+                    assignments.add(value);
+                } else {
+                    var last = assignments.size() - 1;
+                    assignments.set(last, assignments.get(last) + "," + value);
+                }
+            }
+            for (var assignment : assignments) {
+                add(option);
+                add(assignment);
+            }
+        }
+        return this;
+    }
+
+    /**
      * Option to pass to annotation processors
      *
      * @return this list of options
@@ -154,7 +180,7 @@ public class JavacOptions extends ArrayList<String> {
      * @since 3.0.0
      */
     public JavacOptions addExports(Collection<String> modules) {
-        return addCommaSeparatedOption("--add-exports", modules);
+        return addRepeatedOption("--add-exports", modules);
     }
 
     /**
@@ -177,7 +203,7 @@ public class JavacOptions extends ArrayList<String> {
      * @since 3.0.0
      */
     public JavacOptions addReads(Collection<String> modules) {
-        return addCommaSeparatedOption("--add-reads", modules);
+        return addRepeatedOption("--add-reads", modules);
     }
 
     /**

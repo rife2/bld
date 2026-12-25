@@ -7,7 +7,9 @@ package rife.bld.operations;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import rife.bld.operations.JavacOptions.XLintKey;
+import rife.tools.FileUtils;
 
 import java.io.File;
 import java.nio.file.Path;
@@ -66,9 +68,9 @@ class TestJavacOptions {
                     "jdk.compiler/com.sun.tools.javac.tree=mymodule"
             );
 
-            assertEquals(2, options.size());
-            assertTrue(options.get(1).contains("jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED"));
-            assertTrue(options.get(1).contains("jdk.compiler/com.sun.tools.javac.tree=mymodule"));
+            assertEquals(List.of(
+                    "--add-exports", "jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
+                    "--add-exports", "jdk.compiler/com.sun.tools.javac.tree=mymodule"), options);
         }
 
         @Test
@@ -94,9 +96,41 @@ class TestJavacOptions {
             );
             options.addExports(modules);
 
-            assertEquals(2, options.size());
-            assertEquals("--add-exports", options.get(0));
-            assertEquals("mod1/pkg1=mod2,mod3/pkg3=ALL-UNNAMED,mod4/pkg4=mod5", options.get(1));
+            assertEquals(List.of(
+                    "--add-exports", "mod1/pkg1=mod2",
+                    "--add-exports", "mod3/pkg3=ALL-UNNAMED",
+                    "--add-exports", "mod4/pkg4=mod5"), options);
+        }
+
+        @Test
+        void testAddExportsWithSeveralTargetModules() {
+            options.addExports("mod1/pkg1=mod2", "mod3", "mod4/pkg4=mod5,mod6", "mod7");
+
+            assertEquals(List.of(
+                    "--add-exports", "mod1/pkg1=mod2,mod3",
+                    "--add-exports", "mod4/pkg4=mod5,mod6,mod7"), options);
+        }
+
+        @Test
+        void testAddExportsCompiles(@TempDir File tmp) throws Exception {
+            var source = new File(tmp, "Internal.java");
+            FileUtils.writeString("""
+                public class Internal {
+                    Object one = new sun.security.x509.X500Name[0];
+                    Object two = new sun.net.www.ParseUtil[0];
+                }
+                """, source);
+            var build = new File(tmp, "build");
+            new CompileOperation()
+                    .buildMainDirectory(build)
+                    .mainSourceFiles(source)
+                    .compileOptions(o -> o.addExports(
+                            "java.base/sun.security.x509=ALL-UNNAMED",
+                            "java.base/sun.net.www=ALL-UNNAMED"))
+                    .silent(true)
+                    .execute();
+
+            assertTrue(new File(build, "Internal.class").exists());
         }
 
         @Test
@@ -112,9 +146,9 @@ class TestJavacOptions {
         void testAddExportsWithVarargs() {
             options.addExports("module1/package1=module2", "module3/package3=ALL-UNNAMED");
 
-            assertEquals(2, options.size());
-            assertEquals("--add-exports", options.get(0));
-            assertEquals("module1/package1=module2,module3/package3=ALL-UNNAMED", options.get(1));
+            assertEquals(List.of(
+                    "--add-exports", "module1/package1=module2",
+                    "--add-exports", "module3/package3=ALL-UNNAMED"), options);
         }
     }
 
@@ -168,9 +202,19 @@ class TestJavacOptions {
             var modules = Arrays.asList("mod1=mod2", "mod3=mod4", "mod5=mod6");
             options.addReads(modules);
 
-            assertEquals(2, options.size());
-            assertEquals("--add-reads", options.get(0));
-            assertEquals("mod1=mod2,mod3=mod4,mod5=mod6", options.get(1));
+            assertEquals(List.of(
+                    "--add-reads", "mod1=mod2",
+                    "--add-reads", "mod3=mod4",
+                    "--add-reads", "mod5=mod6"), options);
+        }
+
+        @Test
+        void testAddReadsWithSeveralTargetModules() {
+            options.addReads("mod1=mod2", "mod3", "mod4=mod5");
+
+            assertEquals(List.of(
+                    "--add-reads", "mod1=mod2,mod3",
+                    "--add-reads", "mod4=mod5"), options);
         }
 
         @Test
@@ -186,9 +230,9 @@ class TestJavacOptions {
         void testAddReadsWithVarargs() {
             options.addReads("module1=module2", "module3=module4");
 
-            assertEquals(2, options.size());
-            assertEquals("--add-reads", options.get(0));
-            assertEquals("module1=module2,module3=module4", options.get(1));
+            assertEquals(List.of(
+                    "--add-reads", "module1=module2",
+                    "--add-reads", "module3=module4"), options);
         }
     }
 
