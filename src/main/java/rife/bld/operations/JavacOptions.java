@@ -324,7 +324,7 @@ public class JavacOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavacOptions endorsedDirsStrings(Collection<String> dirs) {
-        return addCommaSeparatedOption("-endorseddirs", dirs);
+        return addPathOption("-endorseddirs", dirs);
     }
 
     /**
@@ -399,7 +399,7 @@ public class JavacOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavacOptions extDirsStrings(Collection<String> dirs) {
-        return addCommaSeparatedOption("-extdirs", dirs);
+        return addPathOption("-extdirs", dirs);
     }
 
     /**

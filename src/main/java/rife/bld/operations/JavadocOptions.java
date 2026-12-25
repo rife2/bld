@@ -259,7 +259,7 @@ public class JavadocOptions extends ArrayList<String> {
      */
     public JavadocOptions extDirsStrings(List<String> dirs) {
         add("-extdirs");
-        add(String.join(",", dirs));
+        add(FileUtils.joinPaths(dirs));
         return this;
     }
 

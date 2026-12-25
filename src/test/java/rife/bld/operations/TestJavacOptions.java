@@ -1795,7 +1795,7 @@ class TestJavacOptions {
 
             assertEquals(2, options.size());
             assertEquals("-endorseddirs", options.get(0));
-            var paths = options.get(1).split(",");
+            var paths = options.get(1).split(File.pathSeparator);
             assertEquals(3, paths.length);
         }
 
@@ -1829,7 +1829,7 @@ class TestJavacOptions {
 
             assertEquals(2, options.size());
             assertEquals("-endorseddirs", options.get(0));
-            var pathArray = options.get(1).split(",");
+            var pathArray = options.get(1).split(File.pathSeparator);
             assertEquals(3, pathArray.length);
         }
 
@@ -1848,7 +1848,7 @@ class TestJavacOptions {
 
             assertEquals(2, options.size());
             assertEquals("-endorseddirs", options.get(0));
-            var paths = options.get(1).split(",");
+            var paths = options.get(1).split(File.pathSeparator);
             assertEquals(3, paths.length);
         }
 
@@ -1859,7 +1859,7 @@ class TestJavacOptions {
 
             assertEquals(2, options.size());
             assertEquals("-endorseddirs", options.get(0));
-            var pathArray = options.get(1).split(",");
+            var pathArray = options.get(1).split(File.pathSeparator);
             assertEquals(3, pathArray.length);
         }
 
@@ -1912,7 +1912,7 @@ class TestJavacOptions {
 
             assertEquals(2, options.size());
             assertEquals("-extdirs", options.get(0));
-            var paths = options.get(1).split(",");
+            var paths = options.get(1).split(File.pathSeparator);
             assertEquals(3, paths.length);
         }
 
@@ -1946,7 +1946,7 @@ class TestJavacOptions {
 
             assertEquals(2, options.size());
             assertEquals("-extdirs", options.get(0));
-            var pathArray = options.get(1).split(",");
+            var pathArray = options.get(1).split(File.pathSeparator);
             assertEquals(3, pathArray.length);
         }
 
@@ -1965,7 +1965,7 @@ class TestJavacOptions {
 
             assertEquals(2, options.size());
             assertEquals("-extdirs", options.get(0));
-            var paths = options.get(1).split(",");
+            var paths = options.get(1).split(File.pathSeparator);
             assertEquals(3, paths.length);
         }
 
@@ -1976,7 +1976,7 @@ class TestJavacOptions {
 
             assertEquals(2, options.size());
             assertEquals("-extdirs", options.get(0));
-            var pathArray = options.get(1).split(",");
+            var pathArray = options.get(1).split(File.pathSeparator);
             assertEquals(3, pathArray.length);
         }
 
