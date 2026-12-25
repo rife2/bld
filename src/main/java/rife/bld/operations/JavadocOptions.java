@@ -93,6 +93,32 @@ public class JavadocOptions extends ArrayList<String> {
     }
 
     /**
+     * Specify the charset declared in the generated HTML files.
+     *
+     * @param name the charset name
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions charset(String name) {
+        add("-charset");
+        add(name);
+        return this;
+    }
+
+    /**
+     * Specify the encoding of the generated HTML files.
+     *
+     * @param name the encoding name
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions docEncoding(String name) {
+        add("-docencoding");
+        add(name);
+        return this;
+    }
+
+    /**
      * Generate output via alternate doclet
      *
      * @return this list of options
@@ -140,8 +166,15 @@ public class JavadocOptions extends ArrayList<String> {
     }
 
     /**
-     * Specify a list of packages to exclude
+     * Specify a list of packages to exclude, along with their subpackages.
+     * <p>
+     * This only filters the packages expanded by {@link #subPackages}. It has no
+     * effect on explicitly listed source files, including those added by
+     * {@link JavadocOperation#fromProject} or
+     * {@link JavadocOperation#sourceDirectories}. Use
+     * {@link JavadocOperation#excluded} to filter those.
      *
+     * @param name the package names
      * @return this list of options
      * @since 1.5.12
      */
@@ -150,14 +183,21 @@ public class JavadocOptions extends ArrayList<String> {
     }
 
     /**
-     * Specify a list of packages to exclude
+     * Specify a list of packages to exclude, along with their subpackages.
+     * <p>
+     * This only filters the packages expanded by {@link #subPackages}. It has no
+     * effect on explicitly listed source files, including those added by
+     * {@link JavadocOperation#fromProject} or
+     * {@link JavadocOperation#sourceDirectories}. Use
+     * {@link JavadocOperation#excluded} to filter those.
      *
+     * @param name the package names
      * @return this list of options
      * @since 1.5.18
      */
     public JavadocOptions excludePackages(List<String> name) {
         add("-exclude");
-        add(StringUtils.join(name, ","));
+        add(StringUtils.join(name, ":"));
         return this;
     }
 
@@ -444,7 +484,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public boolean containsRelease() {
-        return contains("-release");
+        return contains("--release") || contains("-release");
     }
 
     /**
@@ -639,6 +679,33 @@ public class JavadocOptions extends ArrayList<String> {
         add("-footer");
         add(html);
         return this;
+    }
+
+    /**
+     * Group the specified packages together on the overview page.
+     *
+     * @param heading  the group heading
+     * @param packages the package names, a trailing {@code *} matches by prefix
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions group(String heading, List<String> packages) {
+        add("-group");
+        add(heading);
+        add(StringUtils.join(packages, ":"));
+        return this;
+    }
+
+    /**
+     * Group the specified packages together on the overview page.
+     *
+     * @param heading  the group heading
+     * @param packages the package names, a trailing {@code *} matches by prefix
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions group(String heading, String... packages) {
+        return group(heading, Arrays.asList(packages));
     }
 
     /**
@@ -999,6 +1066,38 @@ public class JavadocOptions extends ArrayList<String> {
     }
 
     /**
+     * Specify where to find source files.
+     * <p>
+     * This doesn't by itself select anything to document. It is used to locate
+     * the packages given to {@link #subPackages} and to resolve references to
+     * sources that aren't being documented.
+     *
+     * @param name the source path entries
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions sourcePath(List<String> name) {
+        add("-sourcepath");
+        add(StringUtils.join(name, File.pathSeparator));
+        return this;
+    }
+
+    /**
+     * Specify where to find source files.
+     * <p>
+     * This doesn't by itself select anything to document. It is used to locate
+     * the packages given to {@link #subPackages} and to resolve references to
+     * sources that aren't being documented.
+     *
+     * @param name the source path entries
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions sourcePath(String... name) {
+        return sourcePath(List.of(name));
+    }
+
+    /**
      * Specify the number of spaces each tab takes up in the source
      *
      * @return this list of options
@@ -1019,6 +1118,42 @@ public class JavadocOptions extends ArrayList<String> {
     public JavadocOptions splitIndex() {
         add("-splitindex");
         return this;
+    }
+
+    /**
+     * Specify subpackages to recursively load.
+     * <p>
+     * The packages are located through {@link #sourcePath}, and are documented
+     * in addition to any explicitly listed source files.
+     * {@link JavadocOperation} doesn't run javadoc without at least one source
+     * file, and its {@link JavadocOperation#included} and
+     * {@link JavadocOperation#excluded} patterns don't apply to these packages.
+     *
+     * @param name the package names
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions subPackages(List<String> name) {
+        add("-subpackages");
+        add(StringUtils.join(name, ":"));
+        return this;
+    }
+
+    /**
+     * Specify subpackages to recursively load.
+     * <p>
+     * The packages are located through {@link #sourcePath}, and are documented
+     * in addition to any explicitly listed source files.
+     * {@link JavadocOperation} doesn't run javadoc without at least one source
+     * file, and its {@link JavadocOperation#included} and
+     * {@link JavadocOperation#excluded} patterns don't apply to these packages.
+     *
+     * @param name the package names
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions subPackages(String... name) {
+        return subPackages(List.of(name));
     }
 
     /**
@@ -1112,6 +1247,19 @@ public class JavadocOptions extends ArrayList<String> {
     }
 
     /**
+     * Fail the generation when warnings are reported.
+     * <p>
+     * Requires JDK 15 or later.
+     *
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions warningsAsErrors() {
+        add("-Werror");
+        return this;
+    }
+
+    /**
      * Browser window title for the documentation
      *
      * @return this list of options
@@ -1174,6 +1322,32 @@ public class JavadocOptions extends ArrayList<String> {
      */
     public JavadocOptions docLintPackage(List<String> packages) {
         add("-Xdoclint/package:" + (StringUtils.join(packages, ",")));
+        return this;
+    }
+
+    /**
+     * Set the maximum number of errors to print.
+     *
+     * @param number the maximum number of errors
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions maxErrors(int number) {
+        add("-Xmaxerrs");
+        add(Convert.toString(number));
+        return this;
+    }
+
+    /**
+     * Set the maximum number of warnings to print.
+     *
+     * @param number the maximum number of warnings
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions maxWarnings(int number) {
+        add("-Xmaxwarns");
+        add(Convert.toString(number));
         return this;
     }
 }
