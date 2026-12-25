@@ -484,7 +484,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public boolean containsRelease() {
-        return contains("--release") || contains("-release");
+        return contains("--release");
     }
 
     /**
@@ -1072,14 +1072,12 @@ public class JavadocOptions extends ArrayList<String> {
      * the packages given to {@link #subPackages} and to resolve references to
      * sources that aren't being documented.
      *
-     * @param name the source path entries
+     * @param paths the source path entries
      * @return this list of options
      * @since 3.1.0
      */
-    public JavadocOptions sourcePath(List<String> name) {
-        add("-sourcepath");
-        add(StringUtils.join(name, File.pathSeparator));
-        return this;
+    public JavadocOptions sourcePath(File... paths) {
+        return sourcePath(Arrays.asList(paths));
     }
 
     /**
@@ -1089,12 +1087,74 @@ public class JavadocOptions extends ArrayList<String> {
      * the packages given to {@link #subPackages} and to resolve references to
      * sources that aren't being documented.
      *
-     * @param name the source path entries
+     * @param paths the source path entries
      * @return this list of options
      * @since 3.1.0
      */
-    public JavadocOptions sourcePath(String... name) {
-        return sourcePath(List.of(name));
+    public JavadocOptions sourcePath(List<File> paths) {
+        return sourcePathStrings(paths.stream().map(File::getAbsolutePath).toList());
+    }
+
+    /**
+     * Specify where to find source files.
+     * <p>
+     * This doesn't by itself select anything to document. It is used to locate
+     * the packages given to {@link #subPackages} and to resolve references to
+     * sources that aren't being documented.
+     *
+     * @param paths the source path entries
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions sourcePath(Path... paths) {
+        return sourcePathPaths(Arrays.asList(paths));
+    }
+
+    /**
+     * Specify where to find source files.
+     * <p>
+     * This doesn't by itself select anything to document. It is used to locate
+     * the packages given to {@link #subPackages} and to resolve references to
+     * sources that aren't being documented.
+     *
+     * @param paths the source path entries
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions sourcePathPaths(List<Path> paths) {
+        return sourcePath(paths.stream().map(Path::toFile).toList());
+    }
+
+    /**
+     * Specify where to find source files.
+     * <p>
+     * This doesn't by itself select anything to document. It is used to locate
+     * the packages given to {@link #subPackages} and to resolve references to
+     * sources that aren't being documented.
+     *
+     * @param paths the source path entries
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions sourcePath(String... paths) {
+        return sourcePathStrings(Arrays.asList(paths));
+    }
+
+    /**
+     * Specify where to find source files.
+     * <p>
+     * This doesn't by itself select anything to document. It is used to locate
+     * the packages given to {@link #subPackages} and to resolve references to
+     * sources that aren't being documented.
+     *
+     * @param paths the source path entries
+     * @return this list of options
+     * @since 3.1.0
+     */
+    public JavadocOptions sourcePathStrings(List<String> paths) {
+        add("-sourcepath");
+        add(FileUtils.joinPaths(paths));
+        return this;
     }
 
     /**
@@ -1125,8 +1185,8 @@ public class JavadocOptions extends ArrayList<String> {
      * <p>
      * The packages are located through {@link #sourcePath}, and are documented
      * in addition to any explicitly listed source files.
-     * {@link JavadocOperation} doesn't run javadoc without at least one source
-     * file, and its {@link JavadocOperation#included} and
+     * {@link JavadocOperation} only runs javadoc when it was given at least one
+     * source file, and its {@link JavadocOperation#included} and
      * {@link JavadocOperation#excluded} patterns don't apply to these packages.
      *
      * @param name the package names
@@ -1144,8 +1204,8 @@ public class JavadocOptions extends ArrayList<String> {
      * <p>
      * The packages are located through {@link #sourcePath}, and are documented
      * in addition to any explicitly listed source files.
-     * {@link JavadocOperation} doesn't run javadoc without at least one source
-     * file, and its {@link JavadocOperation#included} and
+     * {@link JavadocOperation} only runs javadoc when it was given at least one
+     * source file, and its {@link JavadocOperation#included} and
      * {@link JavadocOperation#excluded} patterns don't apply to these packages.
      *
      * @param name the package names
@@ -1153,7 +1213,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions subPackages(String... name) {
-        return subPackages(List.of(name));
+        return subPackages(Arrays.asList(name));
     }
 
     /**
@@ -1248,13 +1308,11 @@ public class JavadocOptions extends ArrayList<String> {
 
     /**
      * Fail the generation when warnings are reported.
-     * <p>
-     * Requires JDK 15 or later.
      *
      * @return this list of options
      * @since 3.1.0
      */
-    public JavadocOptions warningsAsErrors() {
+    public JavadocOptions warningError() {
         add("-Werror");
         return this;
     }
@@ -1327,6 +1385,9 @@ public class JavadocOptions extends ArrayList<String> {
 
     /**
      * Set the maximum number of errors to print.
+     * <p>
+     * With {@code 0} the default maximum of the javadoc tool is used, it
+     * doesn't hide the errors.
      *
      * @param number the maximum number of errors
      * @return this list of options
@@ -1340,6 +1401,9 @@ public class JavadocOptions extends ArrayList<String> {
 
     /**
      * Set the maximum number of warnings to print.
+     * <p>
+     * With {@code 0} the default maximum of the javadoc tool is used, it
+     * doesn't hide the warnings.
      *
      * @param number the maximum number of warnings
      * @return this list of options

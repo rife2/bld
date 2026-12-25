@@ -5,12 +5,14 @@
 package rife.bld.operations;
 
 import org.junit.jupiter.api.Test;
+import rife.bld.Project;
 import rife.bld.operations.exceptions.ExitStatusException;
 import rife.tools.FileUtils;
 
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
@@ -399,6 +401,132 @@ public class TestJavadocOperation {
         } finally {
             FileUtils.deleteDirectory(tmp);
         }
+    }
+
+    @Test
+    void testFromProjectKeepsTheReleaseOfTheOptions()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var project = new Project() {{
+                workDirectory = tmp;
+                pkg = "tst";
+                name = "app";
+                version = version(1, 0);
+                javaRelease = 21;
+            }};
+
+            var with_release = new JavadocOperation()
+                .javadocOptions(o -> o.release(17))
+                .fromProject(project);
+            assertEquals(List.of("--release", "17"), with_release.javadocOptions());
+
+            var without_release = new JavadocOperation()
+                .fromProject(project);
+            assertEquals(List.of("--release", "21"), without_release.javadocOptions());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testSubPackagesWithSeveralExcludedPackages()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var sources1 = new File(tmp, "sources1");
+            var sources2 = new File(tmp, "sources2");
+            var listed = writeDocumentedClass(sources1, "one");
+            writeDocumentedClass(sources1, "one.kept");
+            writeDocumentedClass(sources1, "one.left");
+            writeDocumentedClass(sources2, "two");
+            writeDocumentedClass(sources2, "two.left");
+
+            var build = new File(tmp, "build");
+            new JavadocOperation()
+                .buildDirectory(build)
+                .sourceFiles(listed)
+                .javadocOptions(o -> o
+                    .sourcePath(sources1, sources2)
+                    .subPackages("one", "two")
+                    .excludePackages("one.left", "two.left"))
+                .silent(true)
+                .execute();
+
+            assertTrue(new File(build, "one/Documented.html").exists());
+            assertTrue(new File(build, "one/kept/Documented.html").exists());
+            assertTrue(new File(build, "two/Documented.html").exists());
+            assertFalse(new File(build, "one/left/Documented.html").exists());
+            assertFalse(new File(build, "two/left/Documented.html").exists());
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testGroupsAndEncodings()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var build = new File(tmp, "build");
+            new JavadocOperation()
+                .buildDirectory(build)
+                .sourceFiles(
+                    writeDocumentedClass(tmp, "one"),
+                    writeDocumentedClass(tmp, "one.sub"),
+                    writeDocumentedClass(tmp, "two"),
+                    writeDocumentedClass(tmp, "three"))
+                .javadocOptions(o -> o
+                    .group("First group", "one*", "two")
+                    .group("Second group", List.of("three"))
+                    .docTitle("caf\u00e9")
+                    .docEncoding("ISO-8859-1")
+                    .charset("ISO-8859-1"))
+                .silent(true)
+                .execute();
+
+            var index = Files.readString(build.toPath().resolve("index.html"), StandardCharsets.ISO_8859_1);
+            assertTrue(index.contains("First group"), index);
+            assertTrue(index.contains("Second group"), index);
+            // packages outside of every group are listed under this heading
+            assertFalse(index.contains("Other Packages"), index);
+            assertTrue(index.contains("charset=ISO-8859-1"), index);
+            assertTrue(index.contains("caf\u00e9"), index);
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    @Test
+    void testWarningErrorFailsTheGeneration()
+    throws Exception {
+        var tmp = Files.createTempDirectory("test").toFile();
+        try {
+            var source_file = new File(tmp, "Source1.java");
+            FileUtils.writeString("public class Source1 { public int one; public int two; }", source_file);
+
+            var operation = new JavadocOperation() {
+                public void executeProcessDiagnostics(DiagnosticCollector<JavaFileObject> diagnostics) {
+                    // don't output diagnostics
+                }
+            };
+            operation.buildDirectory(new File(tmp, "build"))
+                .sourceFiles(source_file)
+                .javadocOptions(o -> o.docLint(JavadocOptions.DocLinkOption.ALL).warningError());
+
+            assertThrows(ExitStatusException.class, operation::execute);
+        } finally {
+            FileUtils.deleteDirectory(tmp);
+        }
+    }
+
+    private File writeDocumentedClass(File directory, String packageName)
+    throws Exception {
+        var package_directory = new File(directory, packageName.replace('.', '/'));
+        assertTrue(package_directory.mkdirs() || package_directory.isDirectory());
+        var source_file = new File(package_directory, "Documented.java");
+        FileUtils.writeString("package " + packageName + ";\n/** A documented class. */\npublic class Documented { }", source_file);
+        return source_file;
     }
 
     private List<String> generateUndocumented(File tmp, JavadocOptions.DocLinkOption docLint)
