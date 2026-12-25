@@ -144,7 +144,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: lib
-          key: ${{ runner.os }}-bld-java${{ matrix.java-version }}-lib
+          key: ${{ runner.os }}-bld-java${{ matrix.java-version }}-lib-${{ hashFiles('lib/bld/bld-wrapper.properties') }}
 
       - name: Cache the bld distribution
         uses: actions/cache@v6

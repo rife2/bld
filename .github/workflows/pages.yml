@@ -45,7 +45,13 @@ jobs:
         uses: actions/cache@v6
         with:
           path: lib
-          key: ${{ runner.os }}-bld-pages-lib
+          key: ${{ runner.os }}-bld-pages-lib-${{ hashFiles('lib/bld/bld-wrapper.properties') }}
+
+      - name: Cache the bld distribution
+        uses: actions/cache@v6
+        with:
+          path: ~/.bld/dist
+          key: ${{ runner.os }}-bld-dist-${{ hashFiles('lib/bld/bld-wrapper.properties') }}
 
       - name: Build Javadocs
         run: ./bld clean compile javadoc
