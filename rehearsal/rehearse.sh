@@ -127,6 +127,13 @@ BLUEPRINT=$SB/bld/src/main/java/rife/bld/blueprints/Rife2ProjectBlueprint.java
 perl -0pi -e 's{import static rife\.bld\.dependencies\.Repository\.MAVEN_CENTRAL;}{import static rife.bld.dependencies.Repository.MAVEN_CENTRAL;\nimport static rife.bld.dependencies.Repository.MAVEN_LOCAL;}' "$BLUEPRINT"
 perl -0pi -e 's{repositories = List\.of\(MAVEN_CENTRAL,}{repositories = List.of(MAVEN_LOCAL, MAVEN_CENTRAL,}' "$BLUEPRINT"
 
+# converge builds the followers on the RIFE2 being released, which they
+# otherwise resolve from public repositories
+for f in "${FOLLOWERS[@]}"; do
+    find "$SB/$f/src/bld/java" -name '*Build.java' -exec \
+        perl -0pi -e 's{repositories = List\.of\(}{repositories = List.of(MAVEN_LOCAL, }' {} +
+done
+
 echo "== declaring the rehearsal in release-train.properties"
 CONFIG="$SB/bld/release-train.properties"
 cp "$W/bld/release-train.properties" "$CONFIG"

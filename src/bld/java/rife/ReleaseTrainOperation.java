@@ -63,7 +63,7 @@ import java.util.regex.Pattern;
  * The versions live in {@code release-train.properties}. The shape argument
  * decides which of them a run releases: {@code bld}, {@code bld+rife2},
  * {@code bld+core} or {@code bld+rife2+core}. Everything outside the shape
- * is only put on the new bld. Setting {@code train.simulate} confines the
+ * is only put on the new bld, and followers on a new RIFE2 too. Setting {@code train.simulate} confines the
  * publications and the pushes to this machine, which is how this can be
  * rehearsed. See {@code RELEASE-TRAIN.md}.
  *
@@ -89,7 +89,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
 
     private static final Pattern BLD_DEPENDENCY = Pattern.compile(
         "(dependency\\(\"com\\.uwyn\\.rife2\",\\s*\"bld\",\\s*version\\()[^)]+(\\)\\))");
-    private static final Pattern RIFE2_BLUEPRINT_DEPENDENCY = Pattern.compile(
+    private static final Pattern RIFE2_DEPENDENCY = Pattern.compile(
         "(dependency\\(\"com\\.uwyn\\.rife2\",\\s*\"rife2\",\\s*version\\()[^)]+(\\)\\))");
     // anchored to the start of the line so that fields like
     // some_tool_version = version(...) can never match
@@ -274,7 +274,8 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             var dir = new File(workspace_, name);
             rows.add(memberRow(name, dir, currentExtensionVersion(dir), version));
         });
-        followers_.forEach(follower -> rows.add(new PlanRow("follower", null, follower + "  (converge only)", null)));
+        followers_.forEach(follower -> rows.add(new PlanRow("follower", null,
+            follower + (releaseRife2_ ? "  (converge only, also moves to rife2 " + rife2Version_ + " and is tested on it)" : "  (converge only)"), null)));
         rows.add(new PlanRow("tests", null, tests_ ? "run by every build in the train" : "left to CI, the builds only compile", null));
 
         var versioned = rows.stream().filter(row -> row.current() != null).toList();
@@ -625,7 +626,9 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
 
     /**
      * Commits and pushes what the release itself didn't: the members outside
-     * the shape and the followers, which only moved to the new bld.
+     * the shape, which only moved to the new bld, and the followers. Those
+     * also move to RIFE2 when this releases it, which they couldn't resolve
+     * before the publish phase made it public.
      */
     private void converge()
     throws Exception {
@@ -646,14 +649,19 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             if (extensionVersions_.containsKey(repo.getName())) {
                 removeLocalRepository(repo, findBuildFile(repo));
             }
+            var update = "bld " + bldVersion_;
+            if (releaseRife2_ && followers_.contains(repo.getName())) {
+                updateFollowerRife2(repo);
+                update = "RIFE2 " + rife2Version_ + " and " + update;
+            }
             var changes = git.status();
             if (!changes.isBlank()) {
-                step("commit and push the bld " + bldVersion_ + " update in " + repo.getName());
+                step("commit and push the " + update + " update in " + repo.getName());
                 changes.lines().forEach(line -> System.out.println("  " + line));
                 if (!confirm("Commit and push this in " + repo.getName() + "?")) {
                     throw new IllegalStateException("The update of " + repo.getName() + " wasn't confirmed.");
                 }
-                if (!git.commitEverything("Updated to bld " + bldVersion_)) {
+                if (!git.commitEverything("Updated to " + update)) {
                     System.out.println("   nothing to commit, only content inside a submodule differs");
                 }
             } else {
@@ -914,7 +922,19 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
 
     private void bumpBlueprint()
     throws Exception {
-        replaceVersion(new File(bldDir_, BLUEPRINT_SOURCE), RIFE2_BLUEPRINT_DEPENDENCY, rife2Version_, "the rife2 dependency");
+        replaceVersion(new File(bldDir_, BLUEPRINT_SOURCE), RIFE2_DEPENDENCY, rife2Version_, "the rife2 dependency");
+    }
+
+    private void updateFollowerRife2(File dir)
+    throws Exception {
+        step("put " + dir.getName() + " on rife2 " + rife2Version_ + " and test it");
+        // before the build file changes, or a shape that names a RIFE2 that
+        // was never published leaves that version behind for a later commit
+        waitForRelease("rife2", rife2Version_);
+        replaceVersion(findBuildFile(dir), RIFE2_DEPENDENCY, rife2Version_, "the rife2 dependency");
+        bld(dir, "download", "purge");
+        // always with the tests, no CI run has seen it on this RIFE2 yet
+        bld(dir, "clean", "compile", "test");
     }
 
     /**
@@ -959,6 +979,16 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
                 problems.add("missing checkout: " + dir);
             } else if (git(dir).branch() == null) {
                 problems.add(dir.getName() + " is on a detached HEAD, a push from there does nothing, check out a branch");
+            }
+        }
+
+        // found here rather than by converge, when everything is public
+        if (releaseRife2_) {
+            for (var follower : followers_) {
+                var dir = new File(workspace_, follower);
+                if (dir.exists() && !declaresRife2(dir)) {
+                    problems.add(follower + " doesn't declare a rife2 version that converge can update");
+                }
             }
         }
 
@@ -1359,7 +1389,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
 
     /**
      * Waits until the release can actually be resolved, pom and jar both,
-     * since what is published next depends on it.
+     * since what is published or built next depends on it.
      */
     private void waitForRelease(String artifactId, String version)
     throws Exception {
@@ -1486,6 +1516,14 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             throw new IllegalStateException("Couldn't find " + what + " in " + file + ", update it manually.");
         }
         FileUtils.writeString(matcher.replaceFirst("$1" + versionLiteral(version) + "$2"), file);
+    }
+
+    private static boolean declaresRife2(File dir) {
+        try {
+            return RIFE2_DEPENDENCY.matcher(FileUtils.readString(findBuildFile(dir))).find();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static File findBuildFile(File dir) {

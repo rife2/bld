@@ -43,7 +43,8 @@ Every run releases bld and the extensions declared in
 | `bld+rife2+core` | all of them |
 
 Members outside the shape are still put on the new bld, they just don't
-get a release of their own. Followers only ride along for that.
+get a release of their own. Followers only ride along for that, and move to
+the new RIFE2 as well when the shape releases it.
 
 ## Why the order is what it is
 
@@ -255,11 +256,15 @@ shortest way out.
 ```
 
 Commits and pushes what the release itself didn't: the members outside the
-shape and the followers. It pushes every repository whether or not it had
-something to commit, since a run that committed and then failed to push
-leaves a clean repository whose commit never arrived. Ends by checking that
-every wrapper is on the bld and the extensions being released, with nothing
-left pointing at a local build.
+shape and the followers. When RIFE2 is part of the release, each follower is
+first pointed at the new version and tested against it. That can't happen in
+the local phase, since a follower resolves RIFE2 from public repositories.
+The other dependencies of a follower stay as they are.
+
+It pushes every repository whether or not it had something to commit, since a
+run that committed and then failed to push leaves a clean repository whose
+commit never arrived. Ends by checking that every wrapper is on the bld and
+the extensions being released, with nothing left pointing at a local build.
 
 It doesn't audit the workspace beyond that. Content inside a submodule, for
 instance, makes the repository around it look modified while nothing stages,
@@ -286,7 +291,8 @@ train.tests=false
 ```
 
 Extensions and followers are checked out next to the bld project
-directory, every one of them has to be there. Versions have to be plain
+directory, every one of them has to be there. A follower is a RIFE2 project
+whose build file declares the version it uses. Versions have to be plain
 `major.minor.revision` ones, since they are written into source as
 `version(3, 0, 0)` literals.
 
@@ -295,7 +301,8 @@ suites, and defaults to running them when it isn't declared. CI runs every
 suite on every push, so a release that follows a green CI run doesn't need
 them again, and they are most of what the local phase spends its time on.
 The generated project runs its tests either way, since that is the one
-thing no CI run covers: it is what shows the publications fit together.
+thing no CI run covers: it is what shows the publications fit together. The
+same goes for a follower that moves to the new RIFE2.
 `plan` says which way a run is configured.
 
 ## Rehearsing it
@@ -329,8 +336,10 @@ can.
 Two things a rehearsal can't reproduce. Maven Central will never hold the
 release, so bld's own tests that generate projects from the blueprint can't
 resolve it, and the blueprint has to offer the local repository as well for
-those to pass. And the wrappers, the version files and the tags are the real
-ones, so a sandbox is worth throwing away and rebuilding rather than reusing.
+those to pass. The build file of a follower needs the same, since converge
+builds it on the new RIFE2. And the wrappers, the version files and the tags
+are the real ones, so a sandbox is worth throwing away and rebuilding rather
+than reusing.
 
 ### Setting up the sandbox
 
@@ -355,8 +364,9 @@ to do, and what any other way of doing it has to cover:
   rehearsal resolve while everything else keeps coming from where it did
 * build the example projects that extension tests read reports from, which
   a worked-in checkout has and a fresh clone doesn't
-* offer the loopback repository in the blueprint as well, so generated
-  projects can resolve a RIFE2 that Central will never have
+* offer the local repository in the blueprint and in the build file of each
+  follower, so generated projects and followers can resolve a RIFE2 that
+  Central will never have
 * set `train.releases.repository` to the loopback repository and
   `train.simulate=true`
 
