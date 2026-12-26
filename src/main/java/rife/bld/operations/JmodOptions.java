@@ -15,6 +15,9 @@ import java.util.List;
 
 /**
  * Options for jmod tool.
+ * <p>
+ * Methods that take several values leave out the ones that are {@code null},
+ * and don't add the option when there are no values left.
  *
  * @author <a href="https://erik.thauvin.net/">Erik C. Thauvin</a>
  * @since 2.1.0
@@ -193,14 +196,14 @@ public class JmodOptions extends LinkedHashMap<String, String> {
      */
     public JmodOptions exclude(List<FilePattern> patterns) {
         var args = new ArrayList<String>();
-        for (var p : patterns) {
+        for (var p : OptionValues.of(patterns)) {
             if (p.type == FilePatternType.GLOB) {
                 args.add("glob:" + p.pattern);
             } else if (p.type == FilePatternType.REGEX) {
                 args.add("regex:" + p.pattern);
             }
         }
-        put("--exclude", String.join(",", args));
+        OptionValues.put(this, "--exclude", args, ",");
         return this;
     }
 
@@ -211,7 +214,7 @@ public class JmodOptions extends LinkedHashMap<String, String> {
      * @return the map of options
      */
     public JmodOptions exclude(FilePattern... patterns) {
-        return exclude(List.of(patterns));
+        return exclude(OptionValues.of(patterns));
     }
 
     /**

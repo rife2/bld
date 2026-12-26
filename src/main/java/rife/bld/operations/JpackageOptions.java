@@ -11,6 +11,9 @@ import java.util.List;
 
 /**
  * Options for jpackage tool.
+ * <p>
+ * Methods that take several values leave out the ones that are {@code null},
+ * and don't add the option when there are no values left.
  *
  * @author <a href="https://erik.thauvin.net/">Erik C. Thauvin</a>
  * @since 2.1.0
@@ -39,7 +42,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions addModules(List<String> modules) {
-        put("--add-modules", String.join(",", modules));
+        OptionValues.put(this, "--add-modules", modules, ",");
         return this;
     }
 
@@ -55,7 +58,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions addModules(String... modules) {
-        return addModules(List.of(modules));
+        return addModules(OptionValues.of(modules));
     }
 
     /**
@@ -67,7 +70,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions appContent(List<String> additionalContents) {
-        put("--app-content", String.join(",", additionalContents));
+        OptionValues.put(this, "--app-content", additionalContents, ",");
         return this;
     }
 
@@ -80,7 +83,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions appContent(String... additionalContents) {
-        return appContent(List.of(additionalContents));
+        return appContent(OptionValues.of(additionalContents));
     }
 
     /**
@@ -133,7 +136,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions arguments(List<String> arguments) {
-        put("--arguments", String.join(" ", arguments));
+        OptionValues.put(this, "--arguments", arguments, " ");
         return this;
     }
 
@@ -144,7 +147,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions arguments(String... arguments) {
-        return arguments(List.of(arguments));
+        return arguments(OptionValues.of(arguments));
     }
 
     /**
@@ -217,7 +220,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions fileAssociationsStrings(List<String> paths) {
-        put("--file-associations", String.join(",", paths));
+        OptionValues.put(this, "--file-associations", paths, ",");
         return this;
     }
 
@@ -231,7 +234,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions fileAssociations(String... paths) {
-        return fileAssociationsStrings(List.of(paths));
+        return fileAssociationsStrings(OptionValues.of(paths));
     }
 
     /**
@@ -245,7 +248,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      */
     @SuppressWarnings("UnusedReturnValue")
     public JpackageOptions fileAssociations(File... paths) {
-        return fileAssociations(List.of(paths));
+        return fileAssociations(OptionValues.of(paths));
     }
 
     /**
@@ -258,7 +261,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions fileAssociations(List<File> paths) {
-        return fileAssociationsStrings(paths.stream().map(File::getAbsolutePath).toList());
+        return fileAssociationsStrings(OptionValues.map(paths, File::getAbsolutePath));
     }
 
     /**
@@ -271,7 +274,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions fileAssociationsPaths(List<Path> paths) {
-        return fileAssociationsStrings(paths.stream().map(Path::toFile).map(File::getAbsolutePath).toList());
+        return fileAssociationsStrings(OptionValues.map(paths, path -> path.toFile().getAbsolutePath()));
     }
 
     /**
@@ -284,7 +287,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions fileAssociations(Path... paths) {
-        return fileAssociationsPaths(List.of(paths));
+        return fileAssociationsPaths(OptionValues.of(paths));
     }
 
     /**
@@ -396,7 +399,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions javaOptions(List<String> options) {
-        put("--java-options", String.join(" ", options));
+        OptionValues.put(this, "--java-options", options, " ");
         return this;
     }
 
@@ -407,7 +410,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions javaOptions(String... options) {
-        return javaOptions(List.of(options));
+        return javaOptions(OptionValues.of(options));
     }
 
     /**
@@ -421,7 +424,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions jlinkOptions(JlinkOptions options) {
-        put("--jlink-options", String.join(" ", options.toList()));
+        OptionValues.put(this, "--jlink-options", options.toList(), " ");
         return this;
     }
 
@@ -623,7 +626,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions macDmgContent(String... additionalContents) {
-        return macDmgContentStrings(List.of(additionalContents));
+        return macDmgContentStrings(OptionValues.of(additionalContents));
     }
 
     /**
@@ -634,7 +637,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      */
     @SuppressWarnings("UnusedReturnValue")
     public JpackageOptions macDmgContent(List<File> additionalContents) {
-        return macDmgContentStrings(additionalContents.stream().map(File::getAbsolutePath).toList());
+        return macDmgContentStrings(OptionValues.map(additionalContents, File::getAbsolutePath));
     }
 
     /**
@@ -645,7 +648,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      */
     @SuppressWarnings("UnusedReturnValue")
     public JpackageOptions macDmgContent(File... additionalContents) {
-        return macDmgContent(List.of(additionalContents));
+        return macDmgContent(OptionValues.of(additionalContents));
     }
 
     /**
@@ -655,7 +658,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions macDmgContentPaths(List<Path> additionalContents) {
-       return macDmgContentStrings(additionalContents.stream().map(Path::toFile).map(File::getAbsolutePath).toList());
+       return macDmgContentStrings(OptionValues.map(additionalContents, path -> path.toFile().getAbsolutePath()));
     }
 
     /**
@@ -665,7 +668,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions macDmgContent(Path... additionalContents) {
-        return macDmgContentPaths(List.of(additionalContents));
+        return macDmgContentPaths(OptionValues.of(additionalContents));
     }
 
     /**
@@ -675,7 +678,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions macDmgContentStrings(List<String> additionalContents) {
-        put("--mac-dmg-content", String.join(",", additionalContents));
+        OptionValues.put(this, "--mac-dmg-content", additionalContents, ",");
         return this;
     }
 
@@ -894,7 +897,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions modulePath(String... paths) {
-        return modulePathStrings(List.of(paths));
+        return modulePathStrings(OptionValues.of(paths));
     }
 
     /**
@@ -908,7 +911,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions modulePathStrings(List<String> paths) {
-        put("--module-path", String.join(":", paths));
+        OptionValues.put(this, "--module-path", paths, ":");
         return this;
     }
 
@@ -924,7 +927,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      */
     @SuppressWarnings("UnusedReturnValue")
     public JpackageOptions modulePath(File... paths) {
-        return modulePath(List.of(paths));
+        return modulePath(OptionValues.of(paths));
     }
 
     /**
@@ -938,7 +941,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions modulePath(List<File> paths) {
-        return modulePathStrings(paths.stream().map(File::getAbsolutePath).toList());
+        return modulePathStrings(OptionValues.map(paths, File::getAbsolutePath));
     }
 
     /**
@@ -952,7 +955,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions modulePath(Path... paths) {
-        return modulePathPaths(List.of(paths));
+        return modulePathPaths(OptionValues.of(paths));
     }
 
     /**
@@ -966,7 +969,7 @@ public class JpackageOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JpackageOptions modulePathPaths(List<Path> paths) {
-        return modulePathStrings(paths.stream().map(Path::toFile).map(File::getAbsolutePath).toList());
+        return modulePathStrings(OptionValues.map(paths, path -> path.toFile().getAbsolutePath()));
     }
 
     /**

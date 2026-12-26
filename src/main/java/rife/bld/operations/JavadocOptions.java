@@ -5,17 +5,17 @@
 package rife.bld.operations;
 
 import rife.tools.Convert;
-import rife.tools.FileUtils;
-import rife.tools.StringUtils;
 
 import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 /**
  * Options for the standard javadoc tool.
+ * <p>
+ * Methods that take several values leave out the ones that are {@code null},
+ * and don't add the option when there are no values left.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  * @since 1.5.12
@@ -64,7 +64,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.12
      */
     public JavadocOptions addModules(String... modules) {
-        return addModules(Arrays.asList(modules));
+        return addModules(OptionValues.of(modules));
     }
 
     /**
@@ -76,8 +76,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavadocOptions addModules(List<String> modules) {
-        add("--add-modules");
-        add(StringUtils.join(modules, ","));
+        OptionValues.add(this, "--add-modules", modules, ",");
         return this;
     }
 
@@ -179,7 +178,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.12
      */
     public JavadocOptions excludePackages(String... name) {
-        return excludePackages(Arrays.asList(name));
+        return excludePackages(OptionValues.of(name));
     }
 
     /**
@@ -196,8 +195,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavadocOptions excludePackages(List<String> name) {
-        add("-exclude");
-        add(StringUtils.join(name, ":"));
+        OptionValues.add(this, "-exclude", name, ":");
         return this;
     }
 
@@ -208,7 +206,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.12
      */
     public JavadocOptions extDirs(File... dirs) {
-        return extDirs(Arrays.asList(dirs));
+        return extDirs(OptionValues.of(dirs));
     }
 
     /**
@@ -218,7 +216,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavadocOptions extDirs(List<File> dirs) {
-        return extDirsStrings(dirs.stream().map(File::getAbsolutePath).toList());
+        return extDirsStrings(OptionValues.map(dirs, File::getAbsolutePath));
     }
 
     /**
@@ -228,7 +226,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavadocOptions extDirs(Path... dirs) {
-        return extDirsPaths(Arrays.asList(dirs));
+        return extDirsPaths(OptionValues.of(dirs));
     }
 
     /**
@@ -238,7 +236,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavadocOptions extDirsPaths(List<Path> dirs) {
-        return extDirs(dirs.stream().map(Path::toFile).toList());
+        return extDirs(OptionValues.map(dirs, Path::toFile));
     }
 
     /**
@@ -248,7 +246,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavadocOptions extDirs(String... dirs) {
-        return extDirsStrings(Arrays.asList(dirs));
+        return extDirsStrings(OptionValues.of(dirs));
     }
 
     /**
@@ -258,8 +256,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavadocOptions extDirsStrings(List<String> dirs) {
-        add("-extdirs");
-        add(FileUtils.joinPaths(dirs));
+        OptionValues.add(this, "-extdirs", dirs, File.pathSeparator);
         return this;
     }
 
@@ -270,7 +267,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.12
      */
     public JavadocOptions limitModules(String... modules) {
-        return limitModules(Arrays.asList(modules));
+        return limitModules(OptionValues.of(modules));
     }
 
     /**
@@ -280,8 +277,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.12
      */
     public JavadocOptions limitModules(List<String> modules) {
-        add("--limit-modules");
-        add(StringUtils.join(modules, ","));
+        OptionValues.add(this, "--limit-modules", modules, ",");
         return this;
     }
 
@@ -304,7 +300,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.6.3
      */
     public JavadocOptions module(String... modules) {
-        return module(Arrays.asList(modules));
+        return module(OptionValues.of(modules));
     }
 
     /**
@@ -314,8 +310,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.6.3
      */
     public JavadocOptions module(List<String> modules) {
-        add("--module");
-        add(StringUtils.join(modules, ","));
+        OptionValues.add(this, "--module", modules, ",");
         return this;
     }
 
@@ -326,7 +321,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.6.3
      */
     public JavadocOptions modulePath(File... paths) {
-        return modulePath(Arrays.asList(paths));
+        return modulePath(OptionValues.of(paths));
     }
 
     /**
@@ -336,7 +331,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.6.3
      */
     public JavadocOptions modulePath(List<File> paths) {
-        return modulePathStrings(paths.stream().map(File::getAbsolutePath).toList());
+        return modulePathStrings(OptionValues.map(paths, File::getAbsolutePath));
     }
 
     /**
@@ -346,7 +341,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavadocOptions modulePath(Path... paths) {
-        return modulePathPaths(Arrays.asList(paths));
+        return modulePathPaths(OptionValues.of(paths));
     }
 
     /**
@@ -356,7 +351,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavadocOptions modulePathPaths(List<Path> paths) {
-        return modulePath(paths.stream().map(Path::toFile).toList());
+        return modulePath(OptionValues.map(paths, Path::toFile));
     }
 
     /**
@@ -366,7 +361,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavadocOptions modulePath(String... paths) {
-        return modulePathStrings(Arrays.asList(paths));
+        return modulePathStrings(OptionValues.of(paths));
     }
 
     /**
@@ -376,8 +371,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavadocOptions modulePathStrings(List<String> paths) {
-        add(ToolOptionPaths.OPTION_MODULE_PATH);
-        add(FileUtils.joinPaths(paths));
+        OptionValues.add(this, ToolOptionPaths.OPTION_MODULE_PATH, paths, File.pathSeparator);
         return this;
     }
 
@@ -690,9 +684,12 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions group(String heading, List<String> packages) {
-        add("-group");
-        add(heading);
-        add(StringUtils.join(packages, ":"));
+        var joined = OptionValues.join(packages, ":");
+        if (!joined.isEmpty()) {
+            add("-group");
+            add(heading);
+            add(joined);
+        }
         return this;
     }
 
@@ -705,7 +702,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions group(String heading, String... packages) {
-        return group(heading, Arrays.asList(packages));
+        return group(heading, OptionValues.of(packages));
     }
 
     /**
@@ -895,7 +892,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.12
      */
     public JavadocOptions noQualifier(String... qualifiers) {
-        return noQualifier(Arrays.asList(qualifiers));
+        return noQualifier(OptionValues.of(qualifiers));
     }
 
     /**
@@ -905,8 +902,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavadocOptions noQualifier(List<String> qualifiers) {
-        add("-noqualifier");
-        add(StringUtils.join(qualifiers, ":"));
+        OptionValues.add(this, "-noqualifier", qualifiers, ":");
         return this;
     }
 
@@ -1006,7 +1002,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.12
      */
     public JavadocOptions since(String... release) {
-        return since(Arrays.asList(release));
+        return since(OptionValues.of(release));
     }
 
     /**
@@ -1016,8 +1012,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavadocOptions since(List<String> release) {
-        add("-since");
-        add(StringUtils.join(release, ","));
+        OptionValues.add(this, "-since", release, ",");
         return this;
     }
 
@@ -1077,7 +1072,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions sourcePath(File... paths) {
-        return sourcePath(Arrays.asList(paths));
+        return sourcePath(OptionValues.of(paths));
     }
 
     /**
@@ -1092,7 +1087,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions sourcePath(List<File> paths) {
-        return sourcePathStrings(paths.stream().map(File::getAbsolutePath).toList());
+        return sourcePathStrings(OptionValues.map(paths, File::getAbsolutePath));
     }
 
     /**
@@ -1107,7 +1102,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions sourcePath(Path... paths) {
-        return sourcePathPaths(Arrays.asList(paths));
+        return sourcePathPaths(OptionValues.of(paths));
     }
 
     /**
@@ -1122,7 +1117,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions sourcePathPaths(List<Path> paths) {
-        return sourcePath(paths.stream().map(Path::toFile).toList());
+        return sourcePath(OptionValues.map(paths, Path::toFile));
     }
 
     /**
@@ -1137,7 +1132,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions sourcePath(String... paths) {
-        return sourcePathStrings(Arrays.asList(paths));
+        return sourcePathStrings(OptionValues.of(paths));
     }
 
     /**
@@ -1152,8 +1147,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions sourcePathStrings(List<String> paths) {
-        add("-sourcepath");
-        add(FileUtils.joinPaths(paths));
+        OptionValues.add(this, "-sourcepath", paths, File.pathSeparator);
         return this;
     }
 
@@ -1194,8 +1188,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions subPackages(List<String> name) {
-        add("-subpackages");
-        add(StringUtils.join(name, ":"));
+        OptionValues.add(this, "-subpackages", name, ":");
         return this;
     }
 
@@ -1213,7 +1206,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 3.1.0
      */
     public JavadocOptions subPackages(String... name) {
-        return subPackages(Arrays.asList(name));
+        return subPackages(OptionValues.of(name));
     }
 
     /**
@@ -1364,7 +1357,7 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.12
      */
     public JavadocOptions docLintPackage(String... packages) {
-        return docLintPackage(Arrays.asList(packages));
+        return docLintPackage(OptionValues.of(packages));
     }
 
     /**
@@ -1379,7 +1372,10 @@ public class JavadocOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavadocOptions docLintPackage(List<String> packages) {
-        add("-Xdoclint/package:" + (StringUtils.join(packages, ",")));
+        var joined = OptionValues.join(packages, ",");
+        if (!joined.isEmpty()) {
+            add("-Xdoclint/package:" + joined);
+        }
         return this;
     }
 

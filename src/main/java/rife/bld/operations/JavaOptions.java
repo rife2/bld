@@ -4,9 +4,6 @@
  */
 package rife.bld.operations;
 
-import rife.tools.FileUtils;
-import rife.tools.StringUtils;
-
 import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -14,6 +11,10 @@ import java.util.List;
 
 /**
  * Options for the standard java tool.
+ * <p>
+ * Methods that take several values leave out the ones that are {@code null},
+ * and don't add the option when there are no values left. An agent is still
+ * added when it has no options left.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  * @since 1.5.18
@@ -41,7 +42,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavaOptions modulePath(File... paths) {
-        return modulePath(List.of(paths));
+        return modulePath(OptionValues.of(paths));
     }
 
     /**
@@ -51,7 +52,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavaOptions modulePath(List<File> paths) {
-        return modulePathStrings(paths.stream().map(File::getAbsolutePath).toList());
+        return modulePathStrings(OptionValues.map(paths, File::getAbsolutePath));
     }
 
     /**
@@ -61,7 +62,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions modulePath(Path... paths) {
-        return modulePathPaths(List.of(paths));
+        return modulePathPaths(OptionValues.of(paths));
     }
 
     /**
@@ -71,7 +72,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions modulePathPaths(List<Path> paths) {
-        return modulePath(paths.stream().map(Path::toFile).toList());
+        return modulePath(OptionValues.map(paths, Path::toFile));
     }
 
     /**
@@ -81,7 +82,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions modulePath(String... paths) {
-        return modulePathStrings(List.of(paths));
+        return modulePathStrings(OptionValues.of(paths));
     }
 
     /**
@@ -91,8 +92,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions modulePathStrings(List<String> paths) {
-        add(ToolOptionPaths.OPTION_MODULE_PATH);
-        add(FileUtils.joinPaths(paths));
+        OptionValues.add(this, ToolOptionPaths.OPTION_MODULE_PATH, paths, File.pathSeparator);
         return this;
     }
 
@@ -104,7 +104,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavaOptions upgradeModulePath(File... paths) {
-        return upgradeModulePath(List.of(paths));
+        return upgradeModulePath(OptionValues.of(paths));
     }
 
     /**
@@ -115,7 +115,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavaOptions upgradeModulePath(List<File> paths) {
-        return upgradeModulePathStrings(paths.stream().map(File::getAbsolutePath).toList());
+        return upgradeModulePathStrings(OptionValues.map(paths, File::getAbsolutePath));
     }
 
     /**
@@ -126,7 +126,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions upgradeModulePath(Path... paths) {
-        return upgradeModulePathPaths(List.of(paths));
+        return upgradeModulePathPaths(OptionValues.of(paths));
     }
 
     /**
@@ -137,7 +137,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions upgradeModulePathPaths(List<Path> paths) {
-        return upgradeModulePath(paths.stream().map(Path::toFile).toList());
+        return upgradeModulePath(OptionValues.map(paths, Path::toFile));
     }
 
     /**
@@ -148,7 +148,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions upgradeModulePath(String... paths) {
-        return upgradeModulePathStrings(List.of(paths));
+        return upgradeModulePathStrings(OptionValues.of(paths));
     }
 
     /**
@@ -159,8 +159,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions upgradeModulePathStrings(List<String> paths) {
-        add("--upgrade-module-path");
-        add(FileUtils.joinPaths(paths));
+        OptionValues.add(this, "--upgrade-module-path", paths, File.pathSeparator);
         return this;
     }
 
@@ -173,7 +172,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavaOptions addModules(String... modules) {
-        return addModules(List.of(modules));
+        return addModules(OptionValues.of(modules));
     }
 
     /**
@@ -185,8 +184,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavaOptions addModules(List<String> modules) {
-        add("--add-modules");
-        add(StringUtils.join(modules, ","));
+        OptionValues.add(this, "--add-modules", modules, ",");
         return this;
     }
 
@@ -198,7 +196,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavaOptions enableNativeAccess(String... modules) {
-        return enableNativeAccess(List.of(modules));
+        return enableNativeAccess(OptionValues.of(modules));
     }
 
     /**
@@ -209,8 +207,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.5.18
      */
     public JavaOptions enableNativeAccess(List<String> modules) {
-        add("--enable-native-access");
-        add(StringUtils.join(modules, ","));
+        OptionValues.add(this, "--enable-native-access", modules, ",");
         return this;
     }
 
@@ -321,7 +318,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.7.1
      */
     public JavaOptions agentLib(String libName, String... options) {
-        return agentLib(libName, List.of(options));
+        return agentLib(libName, OptionValues.of(options));
     }
 
     /**
@@ -331,7 +328,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.7.1
      */
     public JavaOptions agentLib(String libName, List<String> options) {
-        add("-agentlib:" + libName + (options == null || options.isEmpty() ? "" : "=" + StringUtils.join(options, ",")));
+        add("-agentlib:" + libName + agentOptions(options));
         return this;
     }
 
@@ -362,7 +359,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.7.1
      */
     public JavaOptions agentPath(File pathName, String... options) {
-        return agentPath(pathName.getAbsolutePath(), List.of(options));
+        return agentPath(pathName.getAbsolutePath(), OptionValues.of(options));
     }
 
     /**
@@ -402,7 +399,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions agentPath(Path pathName, String... options) {
-        return agentPath(pathName.toFile(), List.of(options));
+        return agentPath(pathName.toFile(), OptionValues.of(options));
     }
 
     /**
@@ -443,7 +440,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions agentPath(String pathName, String... options) {
-        return agentPath(pathName, List.of(options));
+        return agentPath(pathName, OptionValues.of(options));
     }
 
     /**
@@ -453,7 +450,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions agentPath(String pathName, List<String> options) {
-        add("-agentpath:" + pathName + (options == null || options.isEmpty() ? "" : "=" + StringUtils.join(options, ",")));
+        add("-agentpath:" + pathName + agentOptions(options));
         return this;
     }
 
@@ -484,7 +481,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 1.7.1
      */
     public JavaOptions javaAgent(File jarPath, String... options) {
-        return javaAgent(jarPath.getAbsolutePath(), List.of(options));
+        return javaAgent(jarPath.getAbsolutePath(), OptionValues.of(options));
     }
 
     /**
@@ -524,7 +521,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions javaAgent(Path jarPath, String... options) {
-        return javaAgent(jarPath.toFile(), List.of(options));
+        return javaAgent(jarPath.toFile(), OptionValues.of(options));
     }
 
     /**
@@ -565,7 +562,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions javaAgent(String jarPath, String... options) {
-        return javaAgent(jarPath, List.of(options));
+        return javaAgent(jarPath, OptionValues.of(options));
     }
 
     /**
@@ -575,7 +572,7 @@ public class JavaOptions extends ArrayList<String> {
      * @since 2.1
      */
     public JavaOptions javaAgent(String jarPath, List<String> options) {
-        add("-javaagent:" + jarPath + (options == null || options.isEmpty() ? "" : "=" + StringUtils.join(options, ",")));
+        add("-javaagent:" + jarPath + agentOptions(options));
         return this;
     }
 
@@ -612,5 +609,10 @@ public class JavaOptions extends ArrayList<String> {
     public JavaOptions maximumHeapSize(int megabytes) {
         add("-Xmx" + megabytes + "m");
         return this;
+    }
+
+    private static String agentOptions(List<String> options) {
+        var joined = OptionValues.join(options, ",");
+        return joined.isEmpty() ? "" : "=" + joined;
     }
 }

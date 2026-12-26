@@ -12,6 +12,9 @@ import java.util.List;
 
 /**
  * Options for jlink tool.
+ * <p>
+ * Methods that take several values leave out the ones that are {@code null},
+ * and don't add the option when there are no values left.
  *
  * @author <a href="https://erik.thauvin.net/">Erik C. Thauvin</a>
  * @since 2.1.0
@@ -32,7 +35,7 @@ public class JlinkOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JlinkOptions addModules(List<String> modules) {
-        put("--add-modules", String.join(",", modules));
+        OptionValues.put(this, "--add-modules", modules, ",");
         return this;
     }
 
@@ -45,7 +48,7 @@ public class JlinkOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JlinkOptions addModules(String... modules) {
-        return addModules(List.of(modules));
+        return addModules(OptionValues.of(modules));
     }
 
     /**
@@ -157,7 +160,7 @@ public class JlinkOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JlinkOptions limitModule(List<String> modules) {
-        put("--limit-modules", String.join(",", modules));
+        OptionValues.put(this, "--limit-modules", modules, ",");
         return this;
     }
     /**
@@ -167,7 +170,7 @@ public class JlinkOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JlinkOptions limitModule(String... modules) {
-        return limitModule(List.of(modules));
+        return limitModule(OptionValues.of(modules));
     }
 
     /**
@@ -329,7 +332,7 @@ public class JlinkOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JlinkOptions suggestProviders(List<String> names) {
-        put("--suggest-providers", String.join(",", names));
+        OptionValues.put(this, "--suggest-providers", names, ",");
         return this;
     }
 
@@ -340,7 +343,7 @@ public class JlinkOptions extends LinkedHashMap<String, String> {
      * @return this map of options
      */
     public JlinkOptions suggestProviders(String... names) {
-        return suggestProviders(List.of(names));
+        return suggestProviders(OptionValues.of(names));
     }
 
     public List<String> toList() {
