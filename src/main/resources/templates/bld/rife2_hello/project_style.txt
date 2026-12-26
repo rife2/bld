@@ -15,7 +15,7 @@
 body {
     background: var(--main-background-color);
     font-family: var(--main-font);
-    font-style: var(--main-font-size);
+    font-size: var(--main-font-size);
     color: var(--main-text-color);
     padding: var(--content-padding);
 }
