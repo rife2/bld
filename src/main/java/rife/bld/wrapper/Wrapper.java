@@ -12,7 +12,6 @@ import javax.tools.*;
 import java.io.*;
 import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
-import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
@@ -639,34 +638,79 @@ public class Wrapper {
         return distribution_file;
     }
 
-    private void downloadDistribution(File file, String downloadUrl)
+    private static void downloadDistribution(File file, String downloadUrl)
     throws IOException {
-        retryOnTransientIoIssues(() -> {
-            try {
-                System.out.print("Downloading: " + downloadUrl + " ... ");
-                System.out.flush();
-                var url = new URL(downloadUrl);
-                var readableByteChannel = Channels.newChannel(url.openStream());
-                try (var fileOutputStream = new FileOutputStream(file)) {
-                    var fileChannel = fileOutputStream.getChannel();
-                    fileChannel.transferFrom(readableByteChannel, 0, Long.MAX_VALUE);
+        downloadDistribution(file, downloadUrl, DOWNLOAD_ATTEMPTS, DOWNLOAD_RETRY_DELAY_MS);
+    }
 
+    // the distribution is shared by all the builds of the user and is used as
+    // soon as it exists, so it only gets its name when it's complete
+    static void downloadDistribution(File file, String downloadUrl, int attempts, long delayMs)
+    throws IOException {
+        File partial;
+        try {
+            // Files.createTempFile would make it unreadable for other users
+            partial = File.createTempFile(file.getName(), ".tmp", file.getAbsoluteFile().getParentFile());
+        } catch (IOException e) {
+            System.err.println("Failed to create file " + file + ".");
+            throw e;
+        }
+
+        try {
+            partial.deleteOnExit();
+            retryOnTransientIoIssues(() -> {
+                try {
+                    System.out.print("Downloading: " + downloadUrl + " ... ");
+                    System.out.flush();
+                    downloadComplete(partial.toPath(), new URL(downloadUrl));
+                    moveIntoPlace(partial.toPath(), file.toPath());
                     System.out.print("done");
+                } catch (FileNotFoundException e) {
+                    System.err.println("not found");
+                    System.err.println("Failed to download file " + file + ".");
+                    throw e;
+                } catch (IOException e) {
+                    System.err.println("error");
+                    System.err.println("Failed to download file " + file + " due to I/O issue.");
+                    throw e;
+                } finally {
+                    System.out.println();
                 }
-            } catch (FileNotFoundException e) {
-                System.err.println("not found");
-                System.err.println("Failed to download file " + file + ".");
+                return null;
+            }, attempts, delayMs);
+        } finally {
+            Files.deleteIfExists(partial.toPath());
+        }
+    }
+
+    private static void downloadComplete(Path file, URL url)
+    throws IOException {
+        var connection = url.openConnection();
+        long size;
+        // Windows can delete this file while the stream is still open, which
+        // it can't do for a FileOutputStream
+        try (var in = connection.getInputStream();
+             var out = Files.newOutputStream(file)) {
+            size = in.transferTo(out);
+        }
+        // Java 17 doesn't report a connection that closes early
+        var expected = connection.getContentLengthLong();
+        if (expected != -1 && size != expected) {
+            throw new IOException("received " + size + " of " + expected + " bytes");
+        }
+    }
+
+    private static void moveIntoPlace(Path partial, Path file)
+    throws IOException {
+        try {
+            Files.move(partial, file, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            // Windows doesn't replace a jar that is being used, which happens
+            // when another build completed the same download
+            if (!Files.exists(file)) {
                 throw e;
-            } catch (IOException e) {
-                System.err.println("error");
-                System.err.println("Failed to download file " + file + " due to I/O issue.");
-                Files.deleteIfExists(file.toPath());
-                throw e;
-            } finally {
-                System.out.println();
             }
-            return null;
-        });
+        }
     }
 
     private void resolveExtensions() {
