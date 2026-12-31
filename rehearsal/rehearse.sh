@@ -24,6 +24,9 @@ W=$(cd "$HERE/../.." && pwd)
 
 EXTENSIONS=(bld-antlr4 bld-archive bld-tests-badge bld-junit-reporter)
 FOLLOWERS=(rife2-bld-hello)
+# a repository that holds an extension and a follower, in these directories
+NATIVE=rife2-native-app
+NATIVE_PROJECTS=("$NATIVE/extension" "$NATIVE/examples/workorders")
 
 rm -rf "$SB"
 mkdir -p "$SB/remotes" "$SB/repo"
@@ -37,7 +40,7 @@ echo "== cloning, with a bare clone as every remote"
 git clone -q --bare "$W/rife2-core" "$SB/remotes/rife2-core.git"
 clone bld "$W/bld"
 clone rife2 "$W/rife2"
-for e in "${EXTENSIONS[@]}" "${FOLLOWERS[@]}"; do
+for e in "${EXTENSIONS[@]}" "${FOLLOWERS[@]}" "$NATIVE"; do
     if [ -d "$W/$e" ]; then
         clone "$e" "$W/$e"
     else
@@ -87,7 +90,7 @@ bld.repo.rehearsal.password=$PASSWORD
 PROPS
 }
 
-for r in bld rife2 "${EXTENSIONS[@]}" "${FOLLOWERS[@]}"; do
+for r in bld rife2 "${EXTENSIONS[@]}" "${FOLLOWERS[@]}" "${NATIVE_PROJECTS[@]}"; do
     publication_properties "$SB/$r" > "$SB/$r/local.properties"
     redirect_wrapper "$SB/$r"
 done
@@ -146,10 +149,10 @@ cp "$W/bld/src/bld/java/rife/ReleaseTrainOperation.java" "$SB/bld/src/bld/java/r
 cp "$W/bld/src/bld/java/rife/BldBuild.java" "$SB/bld/src/bld/java/rife/"
 
 
-for r in bld rife2 "${EXTENSIONS[@]}" "${FOLLOWERS[@]}"; do
+for r in bld rife2 "${EXTENSIONS[@]}" "${FOLLOWERS[@]}" "$NATIVE"; do
     git -C "$SB/$r" add -A
     git -C "$SB/$r" -c commit.gpgsign=false commit -qm "Rehearsal overrides"
-    git -C "$SB/$r" push -q origin HEAD:refs/heads/main
+    git -C "$SB/$r" push -q origin "HEAD:refs/heads/$(git -C "$SB/$r" symbolic-ref --short HEAD)"
 done
 
 echo "== starting the repository on the loopback interface"

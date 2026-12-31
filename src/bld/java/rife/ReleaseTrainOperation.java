@@ -17,6 +17,8 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Properties;
@@ -24,6 +26,7 @@ import java.util.Scanner;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Releases bld together with RIFE2, RIFE2/core and the extensions bld
@@ -63,9 +66,11 @@ import java.util.regex.Pattern;
  * The versions live in {@code release-train.properties}. The shape argument
  * decides which of them a run releases: {@code bld}, {@code bld+rife2},
  * {@code bld+core} or {@code bld+rife2+core}. Everything outside the shape
- * is only put on the new bld, and followers on a new RIFE2 too. Setting {@code train.simulate} confines the
- * publications and the pushes to this machine, which is how this can be
- * rehearsed. See {@code RELEASE-TRAIN.md}.
+ * is only put on the new bld, and followers on a new RIFE2 too. An extension
+ * that is versioned with RIFE2 only takes part when RIFE2 is released.
+ * Setting {@code train.simulate} confines the publications and the pushes to
+ * this machine, which is how this can be rehearsed. See
+ * {@code RELEASE-TRAIN.md}.
  *
  * @author Geert Bevin (gbevin[remove] at uwyn dot com)
  */
@@ -85,6 +90,8 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
     // in its source rather than configured anywhere
     private static final String REPOSITORIES = "repositories = List.of(";
     private static final String LOCAL_REPOSITORIES = "repositories = List.of(MAVEN_LOCAL, ";
+    private static final String SNAPSHOTS_REPOSITORY = "RIFE2_SNAPSHOTS";
+    private static final String RIFE2_EXTENSION = "train.rife2.extension.";
     private static final String JVM_PROPERTY_SUFFIX = " through a -D of this JVM";
 
     private static final Pattern BLD_DEPENDENCY = Pattern.compile(
@@ -100,6 +107,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
     private static final List<String> ARTIFACTS = List.of(".pom", ".jar", "-sources.jar", "-javadoc.jar");
     private static final Pattern POM_DEPENDENCY = Pattern.compile(
         "(?s)<dependency>\\s*<groupId>([^<]+)</groupId>\\s*<artifactId>([^<]+)</artifactId>\\s*<version>([^<]+)</version>");
+    private static final Pattern SPACED_VERSION = Pattern.compile("version\\(\\d+, \\d");
     private static final Pattern SNAPSHOT_LITERAL = Pattern.compile("\"[^\"\\n]*-SNAPSHOT\"|\"SNAPSHOT\"");
 
     private File workspace_;
@@ -117,8 +125,10 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
     private boolean releaseRife2_;
     private boolean releaseCore_;
     private final LinkedHashMap<String, String> extensionVersions_ = new LinkedHashMap<>();
+    private final LinkedHashMap<String, String> rife2ExtensionDirs_ = new LinkedHashMap<>();
     private final List<PendingPush> pushes_ = new ArrayList<>();
     private final List<String> followers_ = new ArrayList<>();
+    private final List<String> rife2Followers_ = new ArrayList<>();
     private List<String> arguments_ = new ArrayList<>();
 
     /**
@@ -193,11 +203,16 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         publishedRepository_ = config.getProperty("train.published.repository", "").trim();
         simulate_ = flag(config, "train.simulate", false);
         tests_ = flag(config, "train.tests", true);
-        for (var follower : config.getProperty("train.followers", "").split(",")) {
-            if (!follower.isBlank()) {
-                followers_.add(follower.trim());
-            }
-        }
+        config.stringPropertyNames().stream()
+            .filter(name -> name.startsWith(RIFE2_EXTENSION))
+            .sorted()
+            .forEach(name -> rife2ExtensionDirs_.put(name.substring(RIFE2_EXTENSION.length()), config.getProperty(name).trim()));
+        followers_.addAll(names(config, "train.followers"));
+        rife2Followers_.addAll(names(config, "train.rife2.followers"));
+    }
+
+    private static List<String> names(Properties config, String name) {
+        return Arrays.stream(config.getProperty(name, "").split(",")).map(String::trim).filter(value -> !value.isEmpty()).toList();
     }
 
     private void resolveShape(String shape) {
@@ -221,6 +236,12 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         }
         if (!includes_bld) {
             throw new IllegalStateException("Every release includes bld, the shape has to name it.");
+        }
+        // their version is the one of RIFE2, so without it there is nothing
+        // to release and nothing for their followers to move to
+        if (releaseRife2_) {
+            rife2ExtensionDirs_.keySet().forEach(name -> extensionVersions_.put(name, rife2Version_));
+            followers_.addAll(rife2Followers_);
         }
     }
 
@@ -255,8 +276,12 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
     }
 
     private static String versionLiteral(String version) {
+        return versionLiteral(version, ",");
+    }
+
+    private static String versionLiteral(String version, String separator) {
         var parsed = VersionNumber.parse(version);
-        return parsed.major() + "," + parsed.minor() + "," + parsed.revision();
+        return parsed.major() + separator + parsed.minor() + separator + parsed.revision();
     }
 
     /*
@@ -271,11 +296,12 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         rows.add(memberRow("bld", bldDir_, currentVersion(bldDir_, BLD_VERSION_FILE), bldVersion_));
         rows.add(memberRow("rife2", rife2Dir_, currentVersion(rife2Dir_, RIFE2_VERSION_FILE), releaseRife2_ ? rife2Version_ : null));
         extensionVersions_.forEach((name, version) -> {
-            var dir = new File(workspace_, name);
+            var dir = extensionDir(name);
             rows.add(memberRow(name, dir, currentExtensionVersion(dir), version));
         });
         followers_.forEach(follower -> rows.add(new PlanRow("follower", null,
-            follower + (releaseRife2_ ? "  (converge only, also moves to rife2 " + rife2Version_ + " and is tested on it)" : "  (converge only)"), null)));
+            follower + "  (" + (rife2Followers_.contains(follower) ? "local and converge" : "converge only") +
+            (releaseRife2_ ? ", also moves to rife2 " + rife2Version_ + " and is tested on it)" : ")"), null)));
         rows.add(new PlanRow("tests", null, tests_ ? "run by every build in the train" : "left to CI, the builds only compile", null));
 
         var versioned = rows.stream().filter(row -> row.current() != null).toList();
@@ -332,7 +358,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             // replacing a version relies on those two groups being the ends
             var literal = matcher.group();
             return literal.substring(matcher.group(1).length(), literal.length() - matcher.group(2).length())
-                .replace(" ", "").replace(",", ".");
+                .replace(" ", "").replace(",\"SNAPSHOT\"", "-SNAPSHOT").replace(",", ".");
         } catch (Exception e) {
             return "?";
         }
@@ -352,8 +378,9 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
      */
     private void review() {
         var pending = new LinkedHashMap<File, List<String>>();
+        var reviewed = new HashSet<String>();
         for (var repo : reviewDirs()) {
-            if (!repo.exists()) {
+            if (!repo.exists() || !reviewed.add(git(repo).root())) {
                 continue;
             }
             var changes = git(repo).status();
@@ -364,15 +391,15 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
 
         // the note trails the longest of them all, so it reads as one column
         // instead of following each path around
-        var marked = pending.values().stream().flatMap(List::stream)
-            .filter(line -> !isTrainRewrite(statusPath(line)))
+        var marked = pending.entrySet().stream()
+            .flatMap(entry -> entry.getValue().stream().filter(line -> !isTrainRewrite(entry.getKey(), statusPath(line))))
             .mapToInt(String::length).max().orElse(0);
 
         for (var entry : pending.entrySet()) {
-            System.out.println(entry.getKey().getName() + "  (" + entry.getKey() + ")");
+            System.out.println(repositoryName(entry.getKey()) + "  (" + entry.getKey() + ")");
             var foreign = new ArrayList<String>();
             for (var line : entry.getValue()) {
-                if (isTrainRewrite(statusPath(line))) {
+                if (isTrainRewrite(entry.getKey(), statusPath(line))) {
                     System.out.println("   " + line);
                 } else {
                     foreign.add(line);
@@ -462,9 +489,23 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         dirs.add(coreDir_);
         dirs.add(rife2Dir_);
         dirs.add(rife2CoreDir_);
-        extensionVersions_.keySet().forEach(name -> dirs.add(new File(workspace_, name)));
+        extensionVersions_.keySet().forEach(name -> dirs.add(extensionDir(name)));
         followers_.forEach(follower -> dirs.add(new File(workspace_, follower)));
         return dirs;
+    }
+
+    /**
+     * Whether a path of the repository that holds a directory is one the
+     * phases rewrite, in that directory or in another one the repository
+     * holds.
+     */
+    private boolean isTrainRewrite(File dir, String path) {
+        if (!holdsSeveral(dir)) {
+            return isTrainRewrite(path);
+        }
+        return path.equals("README.md") || sameRepository(dir).stream()
+            .map(member -> git(member).prefix())
+            .anyMatch(prefix -> path.startsWith(prefix) && isTrainRewrite(path.substring(prefix.length())));
     }
 
     /**
@@ -509,7 +550,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         bld(bldDir_, "publish-local");
 
         for (var extension : extensionVersions_.entrySet()) {
-            var dir = new File(workspace_, extension.getKey());
+            var dir = extensionDir(extension.getKey());
             step("update, build and locally publish " + extension.getKey() + " " + extension.getValue());
             pointWrapperAtLocalBld(dir);
             var build_file = findBuildFile(dir);
@@ -518,6 +559,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             // an extension compiles against the bld being released, which is
             // only in the local repository until the publish phase
             addLocalRepository(dir, build_file);
+            updateReadme(dir, extension.getKey());
             build(dir);
             bld(dir, "publish-local");
         }
@@ -542,10 +584,14 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         // reference is public yet
         var members = allMemberDirs();
         for (var repo : convergeDirs()) {
-            step("put " + repo.getName() + " on bld " + bldVersion_);
+            step("put " + memberName(repo) + " on bld " + bldVersion_);
             makeWrapperCoherent(repo);
             if (members.contains(repo)) {
                 build(repo);
+            } else if (releaseRife2_ && holdsSeveral(repo)) {
+                // the release commit of the extension beside it contains
+                // this one too, so it can't wait for converge
+                moveToRife2(repo);
             } else {
                 bld(repo, "clean", "compile");
             }
@@ -592,7 +638,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         // extensions first: bld is what names them, so a bld released
         // before them would tag a wrapper naming versions that aren't out
         for (var extension : extensionVersions_.entrySet()) {
-            releaseRepo(new File(workspace_, extension.getKey()), extension.getKey(), extension.getValue(),
+            releaseRepo(extensionDir(extension.getKey()), extension.getKey(), extension.getValue(),
                 "Released " + extension.getKey() + " " + extension.getValue());
         }
 
@@ -628,7 +674,8 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
      * Commits and pushes what the release itself didn't: the members outside
      * the shape, which only moved to the new bld, and the followers. Those
      * also move to RIFE2 when this releases it, which they couldn't resolve
-     * before the publish phase made it public.
+     * before the publish phase made it public. The ones that are released
+     * with an extension did so in the local phase and are only tested again.
      */
     private void converge()
     throws Exception {
@@ -645,27 +692,24 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         for (var repo : convergeDirs()) {
             var git = git(repo);
             // whatever wasn't released still carries the local repository
-            finalizeWrapper(repo);
-            if (extensionVersions_.containsKey(repo.getName())) {
-                removeLocalRepository(repo, findBuildFile(repo));
-            }
+            finalizeRepository(repo);
             var update = "bld " + bldVersion_;
-            if (releaseRife2_ && followers_.contains(repo.getName())) {
+            if (releaseRife2_ && isFollower(repo)) {
                 updateFollowerRife2(repo);
                 update = "RIFE2 " + rife2Version_ + " and " + update;
             }
             var changes = git.status();
             if (!changes.isBlank()) {
-                step("commit and push the " + update + " update in " + repo.getName());
+                step("commit and push the " + update + " update in " + memberName(repo));
                 changes.lines().forEach(line -> System.out.println("  " + line));
-                if (!confirm("Commit and push this in " + repo.getName() + "?")) {
-                    throw new IllegalStateException("The update of " + repo.getName() + " wasn't confirmed.");
+                if (!confirm("Commit and push this in " + memberName(repo) + "?")) {
+                    throw new IllegalStateException("The update of " + memberName(repo) + " wasn't confirmed.");
                 }
                 if (!git.commitEverything("Updated to " + update)) {
                     System.out.println("   nothing to commit, only content inside a submodule differs");
                 }
             } else {
-                step("push " + repo.getName());
+                step("push " + memberName(repo));
             }
             // a run that committed and then failed to push leaves a clean
             // repository whose commit hasn't arrived
@@ -696,23 +740,20 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         // so finding it there says this one is out
         var released = git.releasedCommit(version);
         if (released != null) {
-            step(dir.getName() + " " + version + " is already released as " + released);
+            step(memberName(dir) + " " + version + " is already released as " + released);
             return released;
         }
 
-        step("release " + dir.getName() + " " + version);
+        step("release " + memberName(dir) + " " + version);
 
         // what it needs is public by now: an extension uses none of the
         // extensions this releases, everything else follows all of them.
         // The publish build below still resolves from the local repository
-        finalizeWrapper(dir);
-        if (extensionVersions_.containsKey(dir.getName())) {
-            removeLocalRepository(dir, findBuildFile(dir));
-        }
-        var problems = releasedVersionProblems(List.of(dir));
+        finalizeRepository(dir);
+        var problems = releasedVersionProblems(sameRepository(dir));
         if (!problems.isEmpty()) {
             problems.forEach(problem -> System.out.println("  ! " + problem));
-            throw new IllegalStateException(dir.getName() + " isn't ready to be released.");
+            throw new IllegalStateException(memberName(dir) + " isn't ready to be released.");
         }
 
         // a tag of this version says an earlier run of this phase got as far
@@ -735,7 +776,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         if (!tagged_before) {
             git.run("tag", "-a", "-m", message, version);
         } else if (!git.head().equals(git.commitOf(version))) {
-            throw new IllegalStateException("The tag " + version + " in " + dir.getName() + " is on " + git.commitOf(version) +
+            throw new IllegalStateException("The tag " + version + " in " + memberName(dir) + " is on " + git.commitOf(version) +
                                             " instead of the commit that would be published, " + git.head() +
                                             ". Remove or move it yourself, then run this again.");
         }
@@ -747,8 +788,8 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         if (already_published) {
             step(artifactId + " " + version + " is already published, it only has to be pushed");
         } else {
-            if (!confirm("Publish " + dir.getName() + " " + version + (simulate_ ? " to the simulated repository?" : " publicly?"))) {
-                throw new IllegalStateException("Publication of " + dir.getName() + " wasn't confirmed.");
+            if (!confirm("Publish " + memberName(dir) + " " + version + (simulate_ ? " to the simulated repository?" : " publicly?"))) {
+                throw new IllegalStateException("Publication of " + memberName(dir) + " wasn't confirmed.");
             }
             // publishing builds again, against a release that is still only in
             // the local repository. The commit just made is the clean one
@@ -759,7 +800,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
                 // released coordinates are immutable, so a publication that
                 // reached some of its repositories can't be repeated
                 System.out.println();
-                System.out.println("The publication of " + dir.getName() + " " + version + " failed. It publishes to");
+                System.out.println("The publication of " + memberName(dir) + " " + version + " failed. It publishes to");
                 System.out.println("several repositories in one command, so check which of them already have it");
                 System.out.println("before running this phase again.");
                 throw e;
@@ -799,7 +840,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             if (published == Published.YES) {
                 System.out.println();
                 System.out.println(artifactId + " " + version + " is already in " + publishedGate() + ",");
-                System.out.println("and " + dir.getName() + " carries no tag for it, so nothing says that what is");
+                System.out.println("and " + memberName(dir) + " carries no tag for it, so nothing says that what is");
                 System.out.println("published there came from these sources. Find the commit it was built");
                 System.out.println("from before releasing this version.");
                 throw new IllegalStateException(artifactId + " " + version + " is published from an unknown commit.");
@@ -811,7 +852,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         }
 
         System.out.println();
-        System.out.println(dir.getName() + " already carries the tag " + version + " from an earlier run of this phase,");
+        System.out.println(memberName(dir) + " already carries the tag " + version + " from an earlier run of this phase,");
         System.out.println("and " + publishedGate() + " doesn't have " + artifactId + " " + version + ".");
         System.out.println("If that run never published, remove the tag with");
         System.out.println("  git -C " + dir + " tag -d " + version);
@@ -845,7 +886,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
      * the question {@link #waitForRelease} asks. That one watches the
      * repository the next step resolves from, Maven Central for bld and
      * RIFE2. This one only needs a repository every member publishes to, and
-     * the extensions never reach Central at all.
+     * most extensions never reach Central at all.
      */
     private String publishedRepository() {
         return publishedRepository_.isBlank() ? releasesRepository_ : publishedRepository_;
@@ -876,7 +917,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
                 git.pushRelease(push.version());
             } catch (Exception e) {
                 System.out.println();
-                System.out.println(push.dir().getName() + " " + push.version() + " IS PUBLISHED, only pushing it failed.");
+                System.out.println(memberName(push.dir()) + " " + push.version() + " IS PUBLISHED, only pushing it failed.");
                 System.out.println("Everything is published, the pushes are all that's left. Run the ones");
                 System.out.println("that didn't go through yourself:");
                 for (var left : pushes_.subList(i, pushes_.size())) {
@@ -900,7 +941,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
     private void useLocalRepositoryFor(File dir)
     throws Exception {
         pointWrapperAtLocalBld(dir);
-        if (extensionVersions_.containsKey(dir.getName())) {
+        if (isExtension(dir)) {
             addLocalRepository(dir, findBuildFile(dir));
         }
     }
@@ -912,7 +953,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
     private void restoreCommitted(File dir) {
         var git = git(dir);
         git.run("checkout", "--", WRAPPER_PROPERTIES);
-        if (extensionVersions_.containsKey(dir.getName())) {
+        if (isExtension(dir)) {
             var build_file = findBuildFile(dir);
             var relative = dir.toPath().relativize(build_file.toPath()).toString().replace(File.separatorChar, '/');
             git.run("checkout", "--", relative);
@@ -927,14 +968,41 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
 
     private void updateFollowerRife2(File dir)
     throws Exception {
-        step("put " + dir.getName() + " on rife2 " + rife2Version_ + " and test it");
+        step("put " + memberName(dir) + " on rife2 " + rife2Version_ + " and test it");
         // before the build file changes, or a shape that names a RIFE2 that
         // was never published leaves that version behind for a later commit
         waitForRelease("rife2", rife2Version_);
+        moveToRife2(dir);
+    }
+
+    private void moveToRife2(File dir)
+    throws Exception {
         replaceVersion(findBuildFile(dir), RIFE2_DEPENDENCY, rife2Version_, "the rife2 dependency");
         bld(dir, "download", "purge");
         // always with the tests, no CI run has seen it on this RIFE2 yet
         bld(dir, "clean", "compile", "test");
+    }
+
+    /**
+     * Puts the versions of this release in what a README tells people to
+     * copy. Only an extension that is versioned with RIFE2 names them, with
+     * the snapshots repository while there is no release to use.
+     */
+    private void updateReadme(File dir, String extension)
+    throws Exception {
+        if (!rife2ExtensionDirs_.containsKey(extension)) {
+            return;
+        }
+        var readme = new File(git(dir).root(), "README.md");
+        var coordinate = Pattern.compile("(" + Pattern.quote(GROUP + ":" + extension + ":") + ")[\\w.-]+");
+        var source = FileUtils.readString(readme);
+        if (!coordinate.matcher(source).find()) {
+            throw new IllegalStateException("Couldn't find the " + extension + " version in " + readme + ", update it manually.");
+        }
+        source = coordinate.matcher(source).replaceAll("$1" + extensionVersions_.get(extension));
+        source = source.replace(SNAPSHOTS_REPOSITORY + ", ", "").replace(SNAPSHOTS_REPOSITORY + ",", "");
+        FileUtils.writeString(source, readme);
+        replaceVersion(readme, RIFE2_DEPENDENCY, rife2Version_, "the rife2 dependency");
     }
 
     /**
@@ -978,7 +1046,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             if (!dir.exists()) {
                 problems.add("missing checkout: " + dir);
             } else if (git(dir).branch() == null) {
-                problems.add(dir.getName() + " is on a detached HEAD, a push from there does nothing, check out a branch");
+                problems.add(memberName(dir) + " is on a detached HEAD, a push from there does nothing, check out a branch");
             }
         }
 
@@ -1057,7 +1125,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
                 if (line.startsWith(EXTENSION_PREFIX)) {
                     forEachExtension(line, (artifact, version, declaration) -> {
                         if (!extensionVersions_.containsKey(artifact) && declaration.contains("-SNAPSHOT")) {
-                            problems.add(repo.getName() + " uses the snapshot extension '" + declaration +
+                            problems.add(memberName(repo) + " uses the snapshot extension '" + declaration +
                                          "', release it here or pin it to a released version first");
                         }
                     });
@@ -1101,7 +1169,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         if (releaseRife2_) {
             dirs.add(rife2Dir_);
         }
-        extensionVersions_.keySet().forEach(name -> dirs.add(new File(workspace_, name)));
+        extensionVersions_.keySet().forEach(name -> dirs.add(extensionDir(name)));
         for (var dir : dirs) {
             var sources = new File(dir, "src/bld/java");
             if (!sources.exists()) {
@@ -1118,7 +1186,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
                     source = EXTENSION_OWN_VERSION.matcher(source).replaceAll("$1$2");
                     for (var line : source.lines().toList()) {
                         if (SNAPSHOT_LITERAL.matcher(line).find()) {
-                            problems.add(dir.getName() + " depends on a snapshot in " + build_file + ": " + line.trim() +
+                            problems.add(memberName(dir) + " depends on a snapshot in " + build_file + ": " + line.trim() +
                                          ", pin it to a released version first");
                         }
                     }
@@ -1172,16 +1240,16 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             }
             publicationDestinations(dir).forEach((name, location) -> {
                 if (!staysOnThisMachine(location)) {
-                    problems.add(dir.getName() + " publishes to " + name + " at " + location +
+                    problems.add(memberName(dir) + " publishes to " + name + " at " + location +
                                  (name.endsWith(JVM_PROPERTY_SUFFIX) ? ", drop that -D" :
                                   ", override it in its " + BuildExecutor.LOCAL_PROPERTIES));
                 }
             });
             var push = git(dir).pushUrl();
             if (push == null) {
-                problems.add("couldn't read where " + dir.getName() + " pushes, so it can't be shown to stay local");
+                problems.add("couldn't read where " + memberName(dir) + " pushes, so it can't be shown to stay local");
             } else if (!staysOnThisMachine(push)) {
-                problems.add(dir.getName() + " pushes to " + push + ", point it at a local clone");
+                problems.add(memberName(dir) + " pushes to " + push + ", point it at a local clone");
             }
         }
         return problems;
@@ -1270,10 +1338,15 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         if (releaseRife2_) {
             requireVersion(problems, rife2Dir_, RIFE2_VERSION_FILE, rife2Version_);
             // the blueprint isn't checked: it names the new RIFE2 only from
-            // the moment that RIFE2 is public, which happens in this phase
+            // the moment that RIFE2 is public, which happens in this phase.
+            // These are, the release commit of the extension contains them
+            for (var follower : rife2Followers_) {
+                requireDeclaration(problems, findBuildFile(new File(workspace_, follower)), RIFE2_DEPENDENCY, rife2Version_,
+                    "the rife2 dependency of " + follower);
+            }
         }
         extensionVersions_.forEach((name, version) -> {
-            var dir = new File(workspace_, name);
+            var dir = extensionDir(name);
             if (!dir.exists()) {
                 problems.add("missing checkout: " + dir);
                 return;
@@ -1295,7 +1368,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
     private void requireVersion(List<String> problems, File dir, String versionFile, String expected) {
         var current = currentVersion(dir, versionFile);
         if (!expected.equals(current)) {
-            problems.add(dir.getName() + " has " + versionFile + " " + current + " instead of " + expected);
+            problems.add(memberName(dir) + " has " + versionFile + " " + current + " instead of " + expected);
         }
     }
 
@@ -1341,10 +1414,10 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
     private List<String> releasedVersionProblems(List<File> dirs) {
         var problems = new ArrayList<String>();
         for (var name : extensionVersions_.keySet()) {
-            if (!dirs.contains(new File(workspace_, name))) {
+            if (!dirs.contains(extensionDir(name))) {
                 continue;
             }
-            var dir = new File(workspace_, name);
+            var dir = extensionDir(name);
             if (!dir.exists()) {
                 continue;
             }
@@ -1361,21 +1434,21 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         for (var repo : dirs) {
             for (var line : wrapperLines(repo)) {
                 if (line.startsWith("bld.version=") && !line.equals("bld.version=" + bldVersion_)) {
-                    problems.add(repo.getName() + " is not on bld " + bldVersion_ + ": " + line);
-                } else if (line.startsWith("bld.repositories=") && line.contains("MAVEN_LOCAL")) {
-                    problems.add(repo.getName() + " still resolves from the local repository");
+                    problems.add(memberName(repo) + " is not on bld " + bldVersion_ + ": " + line);
+                } else if (line.startsWith("bld.repositories=") && line.contains("MAVEN_LOCAL") && !wrapperDeclaresLocalRepository(repo)) {
+                    problems.add(memberName(repo) + " still resolves from the local repository");
                 } else if (line.startsWith("bld.downloadLocation=") && !line.substring("bld.downloadLocation=".length()).isBlank()) {
-                    problems.add(repo.getName() + " still has a download location override");
+                    problems.add(memberName(repo) + " still has a download location override");
                 } else if (line.startsWith(EXTENSION_PREFIX)) {
                     forEachExtension(line, (artifact, version, declaration) -> {
                         var released = extensionVersions_.get(artifact);
                         if (released == null) {
                             if (declaration.contains("-SNAPSHOT")) {
-                                problems.add(repo.getName() + " uses the snapshot extension '" + declaration +
+                                problems.add(memberName(repo) + " uses the snapshot extension '" + declaration +
                                              "', release it here or pin it to a released version first");
                             }
                         } else if (!released.equals(version)) {
-                            problems.add(repo.getName() + " uses " + artifact + " " + version +
+                            problems.add(memberName(repo) + " uses " + artifact + " " + version +
                                          " instead of the " + released + " being released");
                         }
                     });
@@ -1465,12 +1538,52 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
      * The repositories
      */
 
+    private File extensionDir(String name) {
+        return new File(workspace_, rife2ExtensionDirs_.getOrDefault(name, name));
+    }
+
+    private boolean isExtension(File dir) {
+        return extensionVersions_.keySet().stream().anyMatch(name -> extensionDir(name).equals(dir));
+    }
+
+    private boolean isFollower(File dir) {
+        return followers_.stream().anyMatch(name -> new File(workspace_, name).equals(dir));
+    }
+
+    /**
+     * What a directory is called in this release. The name of the directory
+     * itself doesn't say that for one that is inside a repository.
+     */
+    private String memberName(File dir) {
+        return Stream.concat(
+                extensionVersions_.keySet().stream().filter(name -> extensionDir(name).equals(dir)),
+                followers_.stream().filter(name -> new File(workspace_, name).equals(dir)))
+            .findFirst().orElse(dir.getName());
+    }
+
+    private String repositoryName(File dir) {
+        return holdsSeveral(dir) ? new File(git(dir).root()).getName() : dir.getName();
+    }
+
+    /**
+     * Everything the train builds in the repository that holds a directory.
+     * A commit there contains all of it.
+     */
+    private List<File> sameRepository(File dir) {
+        var root = git(dir).root();
+        return convergeDirs().stream().filter(other -> other.exists() && root.equals(git(other).root())).toList();
+    }
+
+    private boolean holdsSeveral(File dir) {
+        return sameRepository(dir).size() > 1;
+    }
+
     private List<File> allMemberDirs() {
         var dirs = new ArrayList<File>();
         dirs.add(coreDir_);
         dirs.add(bldDir_);
         dirs.add(rife2Dir_);
-        extensionVersions_.keySet().forEach(name -> dirs.add(new File(workspace_, name)));
+        extensionVersions_.keySet().forEach(name -> dirs.add(extensionDir(name)));
         return dirs;
     }
 
@@ -1515,7 +1628,8 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         if (!matcher.find()) {
             throw new IllegalStateException("Couldn't find " + what + " in " + file + ", update it manually.");
         }
-        FileUtils.writeString(matcher.replaceFirst("$1" + versionLiteral(version) + "$2"), file);
+        var separator = SPACED_VERSION.matcher(source).find() ? ", " : ",";
+        FileUtils.writeString(matcher.replaceFirst("$1" + versionLiteral(version, separator) + "$2"), file);
     }
 
     private static boolean declaresRife2(File dir) {
@@ -1611,6 +1725,20 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
     }
 
     /**
+     * Leaves everything the train builds in a repository the way it gets
+     * committed, since a commit contains all of it.
+     */
+    private void finalizeRepository(File dir)
+    throws Exception {
+        for (var member : sameRepository(dir)) {
+            finalizeWrapper(member);
+            if (isExtension(member)) {
+                removeLocalRepository(member, findBuildFile(member));
+            }
+        }
+    }
+
+    /**
      * Leaves a repository the way it gets committed: on the released bld and
      * the released extensions, resolving from the repositories it declared
      * before the release started.
@@ -1668,8 +1796,17 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
      */
     private boolean declaresLocalRepository(File dir, File buildFile) {
         var relative = dir.toPath().relativize(buildFile.toPath()).toString().replace(File.separatorChar, '/');
-        var committed = git(dir).read("show", "HEAD:" + relative);
+        var committed = git(dir).read("show", "HEAD:./" + relative);
         return committed != null && committed.contains(LOCAL_REPOSITORIES);
+    }
+
+    /**
+     * The same for a wrapper. The phases always write a download location
+     * together with the local repository, and that one is never exempt.
+     */
+    private boolean wrapperDeclaresLocalRepository(File dir) {
+        var committed = git(dir).read("show", "HEAD:./" + WRAPPER_PROPERTIES);
+        return committed != null && committed.lines().anyMatch(line -> line.startsWith("bld.repositories=") && line.contains("MAVEN_LOCAL"));
     }
 
     private void setWrapperProperty(File dir, String key, String value)
@@ -1803,7 +1940,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             exec(dir, description, command);
             return 0;
         }
-        System.out.println("   [" + dir.getName() + "] " + description);
+        System.out.println("   [" + memberName(dir) + "] " + description);
         return new ProcessBuilder(command).directory(dir).inheritIO().start().waitFor();
     }
 
@@ -1813,7 +1950,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
      */
     private void exec(File dir, String description, List<String> command)
     throws Exception {
-        System.out.println("   [" + dir.getName() + "] " + description);
+        System.out.println("   [" + memberName(dir) + "] " + description);
         var status = new ProcessBuilder(command)
             .directory(dir)
             .inheritIO()
@@ -1870,6 +2007,27 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             }
         }
 
+        /**
+         * The top of the repository, which isn't the directory itself for a
+         * member that is inside one.
+         */
+        private String root() {
+            var root = readLine("rev-parse", "--show-toplevel");
+            if (root == null) {
+                throw new IllegalStateException(dir_ + " isn't in a git repository.");
+            }
+            return root;
+        }
+
+        /**
+         * Where the directory is inside its repository, empty at the top and
+         * ending in a slash otherwise.
+         */
+        private String prefix() {
+            var prefix = readLine("rev-parse", "--show-prefix");
+            return prefix == null ? "" : prefix;
+        }
+
         private String readLine(String... arguments) {
             var output = read(arguments);
             return output == null || output.isBlank() ? null : output.trim();
@@ -1885,7 +2043,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             // blank is a clean repository, null is git failing
             var status = read("status", "--porcelain");
             if (status == null) {
-                throw new IllegalStateException("Couldn't read the status of " + dir_.getName() + ".");
+                throw new IllegalStateException("Couldn't read the status of " + memberName(dir_) + ".");
             }
             return status;
         }
@@ -1920,7 +2078,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         private String head() {
             var head = readLine("rev-parse", "HEAD");
             if (head == null) {
-                throw new IllegalStateException("Couldn't read the current commit of " + dir_.getName() + ".");
+                throw new IllegalStateException("Couldn't read the current commit of " + memberName(dir_) + ".");
             }
             return head;
         }
@@ -1932,7 +2090,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         private String requireBranch() {
             var branch = branch();
             if (branch == null) {
-                throw new IllegalStateException(dir_.getName() + " is on a detached HEAD, its commit can't be pushed.");
+                throw new IllegalStateException(memberName(dir_) + " is on a detached HEAD, its commit can't be pushed.");
             }
             return branch;
         }
@@ -1944,7 +2102,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         private String commitOf(String revision) {
             var commit = readLine("rev-list", "-n", "1", revision);
             if (commit == null) {
-                throw new IllegalStateException("Couldn't resolve " + revision + " in " + dir_.getName() + ".");
+                throw new IllegalStateException("Couldn't resolve " + revision + " in " + memberName(dir_) + ".");
             }
             return commit;
         }
@@ -1957,7 +2115,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
         private String releasedCommit(String version) {
             var url = pushUrl();
             if (url == null) {
-                throw new IllegalStateException("Couldn't read where " + dir_.getName() + " pushes, so it can't be told " +
+                throw new IllegalStateException("Couldn't read where " + memberName(dir_) + " pushes, so it can't be told " +
                                                 "whether " + version + " was released before.");
             }
             // these tags are annotated, so the plain ref names the tag object
@@ -1974,7 +2132,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
                 return null;
             }
             if (!head().equals(released) || !status().isBlank()) {
-                throw new IllegalStateException(dir_.getName() + " " + version + " was released as " + released +
+                throw new IllegalStateException(memberName(dir_) + " " + version + " was released as " + released +
                                                 ", but this checkout isn't on that commit or holds changes it doesn't. " +
                                                 "Sort that out before continuing.");
             }
@@ -1999,7 +2157,7 @@ public class ReleaseTrainOperation extends AbstractOperation<ReleaseTrainOperati
             var url = pushUrl();
             var found = url == null ? null : read("ls-remote", url, "refs/heads/" + branch);
             if (found == null) {
-                throw new IllegalStateException("Couldn't read " + branch + " at the destination of " + dir_.getName() +
+                throw new IllegalStateException("Couldn't read " + branch + " at the destination of " + memberName(dir_) +
                                                 ", so it can't be told whether the release would push cleanly.");
             }
             var remote = sha(found, "refs/heads/" + branch);
